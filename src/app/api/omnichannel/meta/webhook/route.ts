@@ -2,7 +2,6 @@ import { after, NextResponse } from 'next/server'
 import { createClient as createAdminClient } from '@supabase/supabase-js'
 
 import { decrypt } from '@/lib/whatsapp/encryption'
-import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
 import { resolveAuditUserId } from '@/lib/api/v1/contacts'
 import { isUniqueViolation } from '@/lib/contacts/dedupe'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
@@ -11,6 +10,7 @@ import { dispatchInboundAutomations } from '@/lib/automations/inbound'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
 import { evaluateCriticalCaseSafely } from '@/lib/critical-cases/evaluate'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
+import { authenticateMetaWebhookConnectors } from '@/lib/omnichannel/meta-webhook-auth'
 import type { ChannelType } from '@/types'
 import { channelAddOnEntitlement, getAccountEntitlements } from '@/lib/account/entitlements'
 
@@ -757,33 +757,24 @@ export async function POST(request: Request) {
     const rawBody = await request.text()
     const payload = JSON.parse(rawBody) as MetaPayload
     if (payload.object !== 'page' && payload.object !== 'instagram') return NextResponse.json({ received: true, ignored: true })
+    const provider: Connector['provider'] = payload.object === 'page' ? 'facebook' : 'instagram'
     const ids = (payload.entry ?? []).map((entry) => entry.id?.trim()).filter((id): id is string => Boolean(id))
     const { data, error } = await db.from('omnichannel_connectors')
       .select('id, account_id, provider, display_name, external_channel_id, meta_access_token, meta_app_secret, meta_verify_token, status, queue_id')
-      .in('provider', ['facebook', 'instagram']).in('external_channel_id', ids)
+      .eq('provider', provider).in('external_channel_id', ids)
     if (error) throw error
     const connectors = (data ?? []) as Connector[]
     const signature = request.headers.get('x-hub-signature-256')
-    const signed = connectors.some((connector) => {
-      try {
-        if (!connector.meta_app_secret) return false
-        return verifyMetaWebhookSignature(rawBody, signature, decrypt(connector.meta_app_secret))
-      } catch { return false }
-    })
-    if (!signed) {
-      // A successful Graph validation does not prove the App Secret used by Meta
-      // matches the secret stored here. Persist an actionable state so the
-      // administrator does not see a channel as merely “pending” forever.
-      if (connectors.length > 0) {
-        await db.from('omnichannel_connectors').update({
-          status: 'error',
-          last_error: 'Meta llegó al webhook, pero la firma no coincide. Revisa el App Secret de la misma app de Meta y guárdalo de nuevo en NexoOmni.',
-          updated_at: new Date().toISOString(),
-        }).in('id', connectors.map((connector) => connector.id))
-      }
+    const authentication = authenticateMetaWebhookConnectors(rawBody, signature, connectors)
+    if (connectors.length === 0 || authentication.rejected.length > 0) {
+      console.warn('[meta] rejected webhook payload with unauthenticated connectors:', {
+        matchedConnectors: connectors.length,
+        authenticatedConnectors: authentication.authenticated.length,
+        rejectedConnectors: authentication.rejected.length,
+      })
       return NextResponse.json({ error: 'Firma de webhook Meta inválida.' }, { status: 401 })
     }
-    const byChannel = new Map(connectors.map((connector) => [connector.external_channel_id, connector]))
+    const byChannel = new Map(authentication.authenticated.map((connector) => [connector.external_channel_id, connector]))
     let processed = 0
     for (const entry of payload.entry ?? []) {
       const connector = entry.id ? byChannel.get(entry.id) : undefined

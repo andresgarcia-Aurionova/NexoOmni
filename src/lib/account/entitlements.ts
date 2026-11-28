@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+import { isSubscriptionAccessActive } from '@/lib/account/subscription-access'
 import { ForbiddenError, requireRole, type AccountContext } from '@/lib/auth/account'
 import type { AccountRole } from '@/lib/auth/roles'
 import {
@@ -77,7 +78,7 @@ export async function getAccountEntitlements(supabase: SupabaseClient, accountId
   if (!isPlanCode(planCode) || !isSubscriptionStatus(status)) return null
   const endsAt = row.ends_at ?? null
   const graceDays = row.grace_days ?? 0
-  const enabled = (status === 'active' || status === 'trial') && (!endsAt || new Date(endsAt).getTime() + graceDays * 86_400_000 > Date.now())
+  const enabled = isSubscriptionAccessActive({ status, ends_at: endsAt, grace_days: graceDays })
   const features = Object.fromEntries(ENTITLEMENTS.map((feature) => {
     const override = row.feature_overrides?.[feature]
     return [feature, enabled && (typeof override === 'boolean' ? override : PLAN_FEATURES[planCode][feature])]

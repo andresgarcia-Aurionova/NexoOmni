@@ -12,6 +12,7 @@
 // ============================================================
 
 import { supabaseAdmin } from '@/lib/flows/admin-client';
+import { isSubscriptionAccessActive } from '@/lib/account/subscription-access';
 
 /** Shape of an `api_keys` row as the auth path consumes it. */
 export interface ApiKeyRow {
@@ -34,7 +35,8 @@ export interface ApiKeyRow {
 export async function findActiveKeyByHash(
   hash: string
 ): Promise<ApiKeyRow | null> {
-  const { data, error } = await supabaseAdmin()
+  const admin = supabaseAdmin();
+  const { data, error } = await admin
     .from('api_keys')
     .select('id, account_id, created_by, name, scopes, expires_at, revoked_at')
     .eq('key_hash', hash)
@@ -50,6 +52,23 @@ export async function findActiveKeyByHash(
   // explicit and the index stays a simple equality lookup.
   if (data.revoked_at) return null;
   if (data.expires_at && new Date(data.expires_at).getTime() <= Date.now()) {
+    return null;
+  }
+
+  const { data: subscription, error: subscriptionError } = await admin
+    .from('account_subscriptions')
+    .select('status, ends_at, grace_days')
+    .eq('account_id', data.account_id)
+    .maybeSingle();
+  if (subscriptionError) {
+    console.error('[api-keys/store] account status lookup error:', subscriptionError.message);
+    return null;
+  }
+  if (!isSubscriptionAccessActive(subscription as {
+    status: string;
+    ends_at: string | null;
+    grace_days: number | null;
+  } | null)) {
     return null;
   }
 
