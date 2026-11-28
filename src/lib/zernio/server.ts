@@ -856,10 +856,14 @@ export async function disconnectZernioAccount(zernioAccountId: string): Promise<
   }
 }
 
-/** Verify only when the installation explicitly configures a webhook secret. */
+export function isZernioWebhookVerificationConfigured() {
+  return Boolean(process.env.ZERNIO_WEBHOOK_SECRET?.trim())
+}
+
+/** Reject webhooks unless the installation has an explicit webhook secret. */
 export function verifyZernioSignature(raw: string, signature: string | null) {
   const secret = process.env.ZERNIO_WEBHOOK_SECRET?.trim()
-  if (!secret) return true
+  if (!secret) return false
   if (!signature) return false
   const expected = crypto.createHmac('sha256', secret).update(raw).digest('hex')
   const received = signature.replace(/^sha256=/i, '').trim().split(',').at(-1)?.trim() ?? ''
