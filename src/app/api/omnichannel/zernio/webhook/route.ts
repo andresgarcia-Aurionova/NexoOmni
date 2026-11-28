@@ -8,7 +8,12 @@ import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
 import { extractZernioMedia, extractZernioReaction, firstZernioContactName, isZernioPlaceholderName, normalizeMetaText, safeZernioContactName } from '@/lib/omnichannel/webhook-normalizer'
-import { getZernioParticipantProfile, verifyZernioSignature, type ZernioChannel } from '@/lib/zernio/server'
+import {
+  getZernioParticipantProfile,
+  isZernioWebhookVerificationConfigured,
+  verifyZernioSignature,
+  type ZernioChannel,
+} from '@/lib/zernio/server'
 import { persistZernioOutbound, zernioOutboundIsHuman } from '@/lib/zernio/outbound-message'
 import { recordCallEnded } from '@/lib/zernio/call-events'
 import { extractZernioPostContext } from '@/lib/zernio/post-context'
@@ -541,6 +546,10 @@ async function handleMessageEditedEvent(db: ReturnType<typeof admin>, message: J
 
 
 export async function POST(request: Request) {
+  if (!isZernioWebhookVerificationConfigured()) {
+    console.error('[zernio] webhook rejected: ZERNIO_WEBHOOK_SECRET is not configured')
+    return NextResponse.json({ error: 'Webhook no configurado.' }, { status: 503 })
+  }
   const raw = await request.text()
   const signature = request.headers.get('x-zernio-signature') ?? request.headers.get('x-late-signature')
   if (!verifyZernioSignature(raw, signature)) {
