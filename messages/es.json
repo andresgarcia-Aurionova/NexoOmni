@@ -1,4 +1,22 @@
 {
+  "Nexodesk": {
+    "title": "NexoDesk",
+    "help": "Mesa de ayuda independiente. Deshabilitada por defecto; solo la plataforma puede habilitarla por cliente. Deshabilitar conserva los datos y bloquea nuevas solicitudes.",
+    "account": "Selecciona un cliente",
+    "enable": "Habilitar NexoDesk",
+    "disable": "Deshabilitar NexoDesk",
+    "enabled": "Habilitado para este cliente",
+    "disabled": "Deshabilitado para este cliente",
+    "confirmEnable": "¿Habilitar NexoDesk para este cliente? Verifica antes que el piloto y las migraciones estén preparados.",
+    "confirmDisable": "¿Bloquear nuevos accesos a NexoDesk para este cliente? Sus datos se conservarán. Las operaciones ya autorizadas pueden terminar.",
+    "loading": "Consultando acceso…",
+    "saving": "Guardando…",
+    "saved": "Acceso a NexoDesk actualizado.",
+    "retry": "Reintentar",
+    "loadError": "No se pudo consultar el acceso. No se ha supuesto ningún estado.",
+    "saveError": "No se pudo confirmar el cambio. Revisa la configuración y vuelve a consultar el estado antes de reintentar.",
+    "conflict": "Otro operador cambió el acceso. Consulta el estado actualizado."
+  },
   "Assistant": {
     "title": "Nexo Asistente",
     "open": "Abrir Nexo Asistente",
