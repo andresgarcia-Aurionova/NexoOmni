@@ -29,6 +29,7 @@ export async function GET(
       .select(WEBHOOK_PUBLIC_COLUMNS)
       .eq('id', id)
       .eq('account_id', ctx.accountId)
+      .neq('integration_type', 'nexodesk')
       .maybeSingle();
 
     if (error) {
@@ -102,6 +103,7 @@ export async function PATCH(
       .update(updates)
       .eq('id', id)
       .eq('account_id', ctx.accountId)
+      .neq('integration_type', 'nexodesk')
       .select(WEBHOOK_PUBLIC_COLUMNS)
       .maybeSingle();
 
@@ -130,6 +132,7 @@ export async function DELETE(
       .delete()
       .eq('id', id)
       .eq('account_id', ctx.accountId)
+      .neq('integration_type', 'nexodesk')
       .select('id')
       .maybeSingle();
 

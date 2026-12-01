@@ -795,8 +795,11 @@ async function processMessage(
     conversation_id: conversation.id,
     contact_id: contactRecord.id,
     whatsapp_message_id: message.id,
+    channel_type: 'whatsapp',
     content_type: contentType,
     text: contentText,
+    contact_name: contactName || null,
+    contact_phone: senderPhone,
   })
 }
 

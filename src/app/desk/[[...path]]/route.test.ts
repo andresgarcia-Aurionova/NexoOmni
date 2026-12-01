@@ -61,10 +61,20 @@ describe('NexoDesk same-origin gateway', () => {
     expect((await POST(request('/desk/assets/%2e%2e%2fsecret'))).status).toBe(404)
     const oversized = new Request('https://suite.example.invalid/desk/api/tickets', {
       method: 'POST', headers: { Origin: 'https://suite.example.invalid', 'Content-Type': 'application/json', 'X-Nexodesk-Account': accountId, 'X-Nexodesk-User': userId },
-      body: JSON.stringify({ text: 'a'.repeat(17 * 1024) }),
+      body: JSON.stringify({ text: 'a'.repeat(65 * 1024) }),
     })
     expect((await POST(oversized)).status).toBe(400)
+    expect((await POST(request('/desk/integrations/nexoomni/events'))).status).toBe(404)
+    expect((await POST(request('/desk/api/inbox/not-a-uuid/reply'))).status).toBe(404)
     expect(mocks.fetch).not.toHaveBeenCalled()
+  })
+  it.each([
+    '/desk/api/inbox', '/desk/api/inbox/33333333-3333-4333-8333-333333333333/reply',
+    '/desk/api/tickets/7/reply', '/desk/api/tickets/7/messages', '/desk/api/tickets/7/suggestions',
+    '/desk/api/kb', '/desk/api/kb/4/use', '/desk/api/settings', '/desk/api/reports',
+  ])('forwards the 0.2 helpdesk module path %s', async (path) => {
+    expect((await POST(request(path))).status).toBe(200)
+    expect(mocks.fetch.mock.calls[0][0]).toBe(`https://desk-private.example.invalid${path}`)
   })
   it('never retries writes or follows redirects to other services', async () => {
     mocks.fetch.mockResolvedValue(new Response(null, { status: 307, headers: { Location: 'https://other.example.invalid' } }))

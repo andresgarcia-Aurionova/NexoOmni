@@ -12,6 +12,8 @@ import {
   validateSendMessageParams,
   SendMessageError,
 } from '@/lib/whatsapp/send-message'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
+import { dispatchAgentMessageSent } from '@/lib/webhooks/message-sent'
 
 // The dashboard's outbound-send endpoint. It owns auth, per-user rate
 // limiting, and the two ways the UI targets a thread — an existing
@@ -167,6 +169,15 @@ export async function POST(request: Request) {
         interactivePayload: interactive_payload,
         replyToMessageId: reply_to_message_id,
       })
+
+      try {
+        await dispatchAgentMessageSent(supabaseAdmin(), accountId, {
+          conversationId, messageId: result.messageId, channelType: 'whatsapp',
+          text: content_text ?? null, contentType: message_type, senderId: userId,
+        })
+      } catch (eventError) {
+        console.error('[whatsapp-send] message.sent event failed:', eventError instanceof Error ? eventError.name : 'UnknownError')
+      }
 
       return NextResponse.json({
         success: true,

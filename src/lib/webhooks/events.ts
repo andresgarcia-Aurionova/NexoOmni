@@ -9,6 +9,7 @@
 
 export const WEBHOOK_EVENTS = [
   'message.received', // an inbound omnichannel message landed
+  'message.sent', // an agent replied from the NexoOmni inbox
   'message.status_updated', // a sent message advanced (sent/delivered/read)
   'conversation.created', // a new conversation was opened for a contact
   'ai.analysis.completed', // an AI conversation analysis finished
@@ -20,6 +21,7 @@ export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 /** Human-readable descriptions (surfaced in docs / a future UI). */
 export const WEBHOOK_EVENT_DESCRIPTIONS: Record<WebhookEvent, string> = {
   'message.received': 'Se recibió un mensaje entrante de WhatsApp, chat web u otro canal conectado.',
+  'message.sent': 'Un agente respondió al cliente desde la bandeja de NexoOmni.',
   'message.status_updated':
     'Un mensaje enviado cambió de estado: enviado, entregado, leído o fallido.',
   'conversation.created': 'Se abrió una conversación nueva.',

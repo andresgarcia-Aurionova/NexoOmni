@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { requirePlatformOperator } from '@/lib/platform/operator'
 import { toErrorResponse } from '@/lib/auth/account'
 import { nexodeskGatewayConfig, readNexodeskBody } from '@/lib/nexodesk/gateway'
+import { ensureNexodeskEndpoint } from '@/lib/nexodesk/events'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 
 type Params = { params: Promise<{ accountId: string }> }
@@ -53,14 +54,22 @@ export async function PATCH(request: Request, { params }: Params) {
     if (!parsed.success) return json({ code: 'invalid_input' }, 400)
     // Disabling always remains possible, even if the gateway has been unconfigured.
     if (parsed.data.enabled) nexodeskGatewayConfig()
-    const { data, error } = await adminClient().rpc('set_nexodesk_access', {
+    const admin = adminClient()
+    const { data, error } = await admin.rpc('set_nexodesk_access', {
       p_account_id: accountId, p_actor_user_id: operator.user.id,
       p_enabled: parsed.data.enabled, p_version: parsed.data.version,
     })
     if (error?.code === '40001') return json({ code: 'conflict' }, 409)
     if (error?.code === 'P0002') return json({ code: 'not_found' }, 404)
     if (error) throw error
-    return json(data)
+    let events: 'active' | 'disabled' | 'error'
+    try {
+      events = (await ensureNexodeskEndpoint(admin, accountId, parsed.data.enabled)).events
+    } catch (provisionError) {
+      console.error('[platform-nexodesk] Event endpoint sync failed:', provisionError instanceof Error ? provisionError.name : 'UnknownError')
+      events = 'error'
+    }
+    return json({ ...(data as Record<string, unknown>), events })
   } catch (error) {
     return toErrorResponse(error)
   }

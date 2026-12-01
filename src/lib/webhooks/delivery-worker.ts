@@ -25,7 +25,7 @@ type Endpoint = {
   url: string
   secret: string
   is_active: boolean
-  integration_type: 'generic' | 'n8n'
+  integration_type: 'generic' | 'n8n' | 'nexodesk'
 }
 
 export function retryDelayMs(attemptCount: number): number {

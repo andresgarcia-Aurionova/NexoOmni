@@ -38,7 +38,7 @@ async function forward(request: Request) {
     // Never forward cookies, Authorization, user-supplied identity headers or redirects.
     const upstream = await fetch(`${config.upstream}${url.pathname}`, {
       method: request.method, headers, body: request.method === 'GET' ? undefined : new Uint8Array(body),
-      cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(10_000),
+      cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(20_000),
     })
     if (upstream.status >= 300 && upstream.status < 400) return failure(502, 'upstream_redirect_denied')
     const responseHeaders = new Headers({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })

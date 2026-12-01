@@ -7,6 +7,7 @@ import { requireEntitlement } from '@/lib/account/entitlements'
 import { toErrorResponse } from '@/lib/auth/account'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import { checkRateLimit, RATE_LIMITS, rateLimitResponse } from '@/lib/rate-limit'
+import { dispatchAgentMessageSent } from '@/lib/webhooks/message-sent'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 20
@@ -194,6 +195,10 @@ export async function POST(request: Request) {
       updated_at: now,
     }).eq('id', conversation.id).eq('account_id', accountId)
     if (updateError) throw updateError
+    await dispatchAgentMessageSent(db, accountId, {
+      conversationId: conversation.id, messageId, channelType: 'yeastar_live_chat',
+      text, contentType: uploadedFile ? 'image' : 'text', senderId: userId,
+    })
 
     return NextResponse.json({ message })
   } catch (error) {

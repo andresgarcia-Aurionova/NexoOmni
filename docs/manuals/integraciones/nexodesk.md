@@ -7,14 +7,16 @@ description: "Preparar y habilitar el piloto privado de la mesa de ayuda bajo el
 
 **Estado: experimental, cambios locales; no desplegado ni aprobado para datos reales.**
 NexoDesk es un aplicativo y una base separados. El cliente lo ve en el mismo dominio,
-en `/desk/`, sin un segundo inicio de sesion. No incluye aun conexion real de canales.
+en `/desk/`, sin un segundo inicio de sesion. Desde la version 0.2 recibe eventos de
+los canales de NexoOmni y puede responder por ellos (ver **Canales**).
 
 ## Requisitos
 
 - Operador de plataforma autorizado por el propietario; ser owner/admin de un cliente
   no concede este permiso.
-- Migracion `198_nexodesk_access.sql` revisada y aplicada primero en staging.
-- Backend NexoDesk alpha.8 con PostgreSQL independiente, accesible desde el servidor
+- Migraciones `198_nexodesk_access.sql` y `214_nexodesk_channel_events.sql` revisadas y
+  aplicadas primero en staging.
+- Backend NexoDesk 0.2.0 con PostgreSQL independiente, accesible desde el servidor
   NexoOmni mediante HTTPS verificado y firewall/red privada.
 - Variables exclusivas de servidor: `NEXODESK_INTERNAL_URL` (origen HTTPS sin ruta),
   `NEXODESK_GATEWAY_KEY` (32 bytes aleatorios en hexadecimal) y dominio visible
@@ -40,13 +42,36 @@ Cada cambio guarda actor, cuenta, fecha y version en auditoria. Si otro operador
 el estado simultaneamente se informa conflicto y se debe volver a consultar.
 Si se pierde una respuesta, revisar el estado antes de repetir: no asumir que fallo.
 
+## Canales
+
+Al **habilitar** un cliente se crea o reactiva su endpoint interno `NexoDesk`
+(tipo `nexodesk`, oculto en la API publica de webhooks) apuntando a
+`NEXODESK_INTERNAL_URL/desk/integrations/nexoomni/events`. Al deshabilitar se desactiva.
+La respuesta del panel incluye `events`: `active`, `disabled` o `error`; si es
+`error` el acceso quedo cambiado pero el endpoint no: repetir deshabilitar/habilitar.
+
+- Eventos: `message.received` (WhatsApp, correo, Messenger, Instagram, comentarios
+  publicos y chat web, con canal, contacto y asunto) y `message.sent` (respuestas
+  de agentes desde la bandeja de NexoOmni). Cada cliente firma con un secreto derivado
+  de la clave de pasarela; no hay secretos nuevos que copiar.
+- Latencia: el worker de entregas corre cada ~60 s y necesita `APP_URL` y
+  `WEBHOOK_DELIVERY_WORKER_SECRET`. Reintenta 3 veces y luego deja la entrega en
+  fallidas. Tras 15 fallos seguidos el endpoint se desactiva: corregir la causa y
+  deshabilitar/habilitar el cliente para reactivarlo con contador en cero.
+- Respuestas desde NexoDesk: `POST /api/internal/nexodesk/reply` firmado con una
+  clave derivada (`t=…,v1=…`, tolerancia 60 s, cuerpo <= 8 KB, id de un solo uso
+  registrado en `nexodesk_reply_requests`). Se valida acceso habilitado, usuario
+  activo con rol agente o superior, conversacion del mismo cliente y derechos del
+  canal. WhatsApp respeta la ventana de 24 h (409). Estas respuestas no generan
+  `message.sent` para evitar duplicados.
+- NexoDesk espera 15 s; si NexoOmni envia despues de ese plazo NexoDesk lo marcara
+  fallido aunque el mensaje haya salido. Revisar la conversacion antes de reintentar.
 ## Limites y errores
 
 - 401: se requiere sesion valida.
 - 403: cliente/miembro/suscripcion no autorizado o rol de consulta intentando escribir.
 - 409: conflicto de version o solicitud de pasarela repetida.
 - 503: pasarela sin configurar, base no disponible o backend no alcanzable.
-- El sandbox de mensajes y los webhooks reales no estan disponibles en este runtime.
 - Deshabilitar no elimina contenido ya descargado de una pestaña abierta; se bloquea
   la siguiente consulta. No equivale a borrar ni a revocar datos locales del navegador.
 - Un origen compartido implica confianza compartida frente a XSS. No se reenvian
@@ -64,4 +89,5 @@ No se transfieren las credenciales de Supabase a NexoDesk.
 Linux/Docker y la migracion contra PostgreSQL 17 ya se validaron localmente. No desplegar
 en produccion hasta validar TLS, RLS en Supabase de prueba completo,
 dos cuentas aisladas, cierre de sesion, revocacion, carga y restauracion de respaldos,
-y completar revision humana de seguridad. No se han modificado canales ni servicios activos.
+y completar revision humana de seguridad. Los envios de canales solo añaden el evento `message.sent` tras un envio exitoso; un
+fallo del evento no afecta al envio.

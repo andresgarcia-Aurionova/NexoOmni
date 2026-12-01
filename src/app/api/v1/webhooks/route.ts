@@ -26,6 +26,7 @@ export async function GET(request: Request) {
       .from('webhook_endpoints')
       .select(WEBHOOK_PUBLIC_COLUMNS)
       .eq('account_id', ctx.accountId)
+      .neq('integration_type', 'nexodesk')
       .order('created_at', { ascending: false });
 
     if (error) {

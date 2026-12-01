@@ -606,7 +606,7 @@ async function ingestMessage(db: ReturnType<typeof admin>, connector: Connector,
     })
   }
   if (created) await dispatchWebhookEvent(db, connector.account_id, 'conversation.created', { conversation_id: conversation.id, contact_id: contactId, channel_type: connector.provider, connector_id: connector.id })
-  await dispatchWebhookEvent(db, connector.account_id, 'message.received', { conversation_id: conversation.id, contact_id: contactId, message_id: `meta:${connector.id}:${messageId}`, channel_type: connector.provider, content_type: contentType, text: contentText, media_url: mediaUrl })
+  await dispatchWebhookEvent(db, connector.account_id, 'message.received', { conversation_id: conversation.id, contact_id: contactId, message_id: `meta:${connector.id}:${messageId}`, channel_type: connector.provider, content_type: contentType, text: contentText, media_url: mediaUrl, contact_name: profile?.name || null })
   await db.from('omnichannel_webhook_receipts').update({ outcome: 'processed', detail: `Mensaje ${connector.provider} agregado.`, processed_at: now })
     .eq('connector_id', connector.id).eq('event_type', eventType(connector.provider)).eq('external_message_id', messageId)
   return { conversationId: conversation.id }
@@ -709,7 +709,7 @@ async function ingestComment(db: ReturnType<typeof admin>, connector: Connector,
     isFirstInboundMessage,
   })
   if (created) await dispatchWebhookEvent(db, connector.account_id, 'conversation.created', { conversation_id: conversation.id, contact_id: contactId, channel_type: connector.provider, connector_id: connector.id, public_comment: true })
-  await dispatchWebhookEvent(db, connector.account_id, 'message.received', { conversation_id: conversation.id, contact_id: contactId, message_id: `meta:comment:${connector.id}:${commentId}`, channel_type: connector.provider, content_type: 'text', text: contentText, public_comment: true })
+  await dispatchWebhookEvent(db, connector.account_id, 'message.received', { conversation_id: conversation.id, contact_id: contactId, message_id: `meta:comment:${connector.id}:${commentId}`, channel_type: connector.provider, content_type: 'text', text: contentText, public_comment: true, contact_name: value?.from?.name?.trim() || details?.name || null })
   await db.from('omnichannel_webhook_receipts').update({
     outcome: 'processed',
     detail: inlineText || details?.text

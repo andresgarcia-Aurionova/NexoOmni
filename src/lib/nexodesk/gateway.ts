@@ -37,10 +37,12 @@ export function signNexodeskRequest(
 export function isNexodeskTarget(path: string) {
   return path === '/desk' || path === '/desk/' || path === '/desk/favicon.svg' ||
     /^\/desk\/assets\/[a-zA-Z0-9_-]+\.(js|css)$/.test(path) ||
-    /^\/desk\/api\/(?:session|tasks|tickets(?:\/[1-9]\d*(?:\/(?:events|notes|tasks(?:\/[1-9]\d*)?))?)?)$/.test(path)
+    /^\/desk\/api\/(?:session|tasks|settings|reports|tickets(?:\/[1-9]\d*(?:\/(?:events|notes|messages|reply|suggestions|tasks(?:\/[1-9]\d*)?))?)?)$/.test(path) ||
+    /^\/desk\/api\/inbox(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:messages|ticket|resolve|reply))?$/.test(path) ||
+    /^\/desk\/api\/kb(?:\/[1-9]\d*(?:\/use)?)?$/.test(path)
 }
 
-export async function readNexodeskBody(request: Request, maxBytes = 16 * 1024) {
+export async function readNexodeskBody(request: Request, maxBytes = 64 * 1024) {
   if (request.method === 'GET') return Buffer.alloc(0)
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') ?? '')) {
     return null

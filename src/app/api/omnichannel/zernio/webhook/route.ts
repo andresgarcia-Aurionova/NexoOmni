@@ -1308,7 +1308,12 @@ async function processZernioWebhook(payload: Json, eventIdHeader: string | null)
       })
       await db.from('omnichannel_connectors').update({ status: 'active', last_event_at: now, last_error: null, updated_at: now }).eq('id', typed.id)
       if (created) await dispatchWebhookEvent(db, typed.account_id, 'conversation.created', { conversation_id: conversationRow.id, contact_id: contactId, channel_type: typed.provider, connector_id: typed.id })
-      await dispatchWebhookEvent(db, typed.account_id, 'message.received', { conversation_id: conversationRow.id, contact_id: contactId, message_id: messageId, channel_type: typed.provider, content_type: contentType, text: content, media_url: mediaUrl })
+      await dispatchWebhookEvent(db, typed.account_id, 'message.received', {
+        conversation_id: conversationRow.id, contact_id: contactId, message_id: messageId, channel_type: typed.provider,
+        content_type: contentType, text: content, media_url: mediaUrl,
+        subject: emailSubject || null, contact_name: resolvedContactName || null,
+        contact_email: contactEmail || null, contact_phone: contactPhone || null, public_comment: Boolean(publicComment),
+      })
       await db.from('zernio_webhook_receipts').update({ outcome: 'processed', detail: 'Mensaje del canal conectado agregado.', processed_at: now }).eq('connector_id', typed.id).eq('external_message_id', externalEventId)
       } catch (eventError) {
         // One poisoned event (e.g. a stale contact row colliding on a

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ operator: vi.fn(), createClient: vi.fn(), rpc: vi.fn(), maybeSingle: vi.fn() }))
+const mocks = vi.hoisted(() => ({ operator: vi.fn(), createClient: vi.fn(), rpc: vi.fn(), maybeSingle: vi.fn(), ensure: vi.fn() }))
 vi.mock('@/lib/platform/operator', () => ({ requirePlatformOperator: mocks.operator }))
 vi.mock('@supabase/supabase-js', () => ({ createClient: mocks.createClient }))
+vi.mock('@/lib/nexodesk/events', () => ({ ensureNexodeskEndpoint: mocks.ensure }))
 vi.mock('@/lib/rate-limit', () => ({
   checkRateLimit: () => ({ success: true }), RATE_LIMITS: { adminAction: {} }, rateLimitResponse: vi.fn(),
 }))
@@ -23,6 +24,7 @@ beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://suite.example.invalid')
   mocks.operator.mockResolvedValue({ user: { id: actorId } })
   mocks.rpc.mockResolvedValue({ data: { enabled: true, version: 1 }, error: null })
+  mocks.ensure.mockImplementation(async (_admin: unknown, _account: string, enabled: boolean) => ({ events: enabled ? 'active' : 'disabled' }))
   mocks.maybeSingle.mockResolvedValue({ data: { id: accountId }, error: null })
   const query = { select: () => query, eq: () => query, maybeSingle: mocks.maybeSingle }
   mocks.createClient.mockReturnValue({ from: () => query, rpc: mocks.rpc })
@@ -56,5 +58,19 @@ describe('platform-only NexoDesk activation', () => {
   it('can disable even when the upstream has been unconfigured', async () => {
     vi.stubEnv('NEXODESK_GATEWAY_KEY', '')
     expect((await PATCH(request({ enabled: false, version: 1 }), params)).status).toBe(200)
+  })
+  it('syncs the managed event endpoint after the toggle and reports sync failures', async () => {
+    const response = await PATCH(request({ enabled: true, version: 0 }), params)
+    expect(await response.json()).toEqual({ enabled: true, version: 1, events: 'active' })
+    expect(mocks.ensure).toHaveBeenCalledWith(expect.anything(), accountId, true)
+    mocks.ensure.mockRejectedValueOnce(new Error('db down'))
+    const failed = await PATCH(request({ enabled: true, version: 1 }), params)
+    expect(failed.status).toBe(200)
+    expect((await failed.json()).events).toBe('error')
+  })
+  it('does not touch event endpoints when the toggle itself fails', async () => {
+    mocks.rpc.mockResolvedValue({ data: null, error: { code: '40001' } })
+    await PATCH(request({ enabled: true, version: 0 }), params)
+    expect(mocks.ensure).not.toHaveBeenCalled()
   })
 })

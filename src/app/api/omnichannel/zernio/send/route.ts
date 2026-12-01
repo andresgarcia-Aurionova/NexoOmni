@@ -16,6 +16,7 @@ import { attachZernioConversation } from '@/lib/zernio/send-template-to-contact'
 import { renderTemplateBody } from '@/lib/whatsapp/broadcast-message-log'
 import { isValidE164, sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils'
 import { connectChannelForProvider } from '@/lib/zernio/channels'
+import { dispatchAgentMessageSent } from '@/lib/webhooks/message-sent'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 20
@@ -302,6 +303,10 @@ export async function POST(request: Request) {
       last_message_text: text, last_message_at: now, updated_at: now,
     }).eq('id', conversation.id).eq('account_id', accountId)
     if (updateError) throw updateError
+    await dispatchAgentMessageSent(db, accountId, {
+      conversationId: conversation.id, messageId: message.id, channelType: conversation.channel_type,
+      text: text || null, contentType, senderId: userId,
+    })
     return NextResponse.json({ message })
   } catch (error) {
     return toErrorResponse(error)

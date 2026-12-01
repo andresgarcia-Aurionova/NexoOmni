@@ -8,6 +8,7 @@ import { toErrorResponse } from '@/lib/auth/account'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import { checkRateLimit, RATE_LIMITS, rateLimitResponse } from '@/lib/rate-limit'
 import { describeMetaSendError, type MetaProvider } from '@/lib/omnichannel/meta-diagnostics'
+import { dispatchAgentMessageSent } from '@/lib/webhooks/message-sent'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 20
@@ -134,6 +135,9 @@ export async function POST(request: Request) {
     if (messageError) throw messageError
     const { error: updateError } = await db.from('conversations').update({ last_message_text: text, last_message_at: now, updated_at: now }).eq('id', conversation.id).eq('account_id', accountId)
     if (updateError) throw updateError
+    await dispatchAgentMessageSent(db, accountId, {
+      conversationId: conversation.id, messageId: message.message_id, channelType: conversation.channel_type, text, senderId: userId,
+    })
     return NextResponse.json({ message })
   } catch (error) { return toErrorResponse(error) }
 }
