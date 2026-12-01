@@ -1,0 +1,86 @@
+import { createHash, createHmac } from 'node:crypto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mocks = vi.hoisted(() => ({ access: vi.fn(), fetch: vi.fn() }))
+vi.mock('@/lib/account/nexodesk', () => ({ requireNexodeskAccess: mocks.access }))
+vi.mock('@/lib/rate-limit', () => ({
+  checkRateLimit: () => ({ success: true }), RATE_LIMITS: { publicApi: {} }, rateLimitResponse: vi.fn(),
+}))
+import { ForbiddenError, UnauthorizedError } from '@/lib/auth/account'
+import { GET, POST } from './route'
+const accountId = '11111111-1111-4111-8111-111111111111'
+const userId = '22222222-2222-4222-8222-222222222222'
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.stubGlobal('fetch', mocks.fetch)
+  vi.stubEnv('NEXODESK_GATEWAY_KEY', '19'.repeat(32))
+  vi.stubEnv('NEXODESK_INTERNAL_URL', 'https://desk-private.example.invalid')
+  vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://suite.example.invalid')
+  mocks.access.mockResolvedValue({ accountId, userId, role: 'agent' })
+  mocks.fetch.mockImplementation(async () => Response.json({ data: [] }))
+})
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals() })
+const request = (path = '/desk/api/tickets', origin = 'https://suite.example.invalid') => new Request(`https://suite.example.invalid${path}`, {
+  method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: 'private-session=not-for-upstream', 'X-Nexodesk-Context': 'forged', 'X-Nexodesk-Account': accountId, 'X-Nexodesk-User': userId },
+  body: JSON.stringify({ title: 'Prueba ficticia' }),
+})
+
+describe('NexoDesk same-origin gateway', () => {
+  it('signs the validated identity and exact body without forwarding session cookies', async () => {
+    expect((await POST(request())).status).toBe(200)
+    expect(mocks.fetch).toHaveBeenCalledOnce()
+    const [url, options] = mocks.fetch.mock.calls[0]
+    expect(url).toBe('https://desk-private.example.invalid/desk/api/tickets')
+    const headers: Headers = options.headers
+    expect(headers.get('Cookie')).toBeNull()
+    expect(headers.get('Authorization')).toBeNull()
+    const encoded = headers.get('X-Nexodesk-Context')!
+    const signed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'))
+    expect(signed).toMatchObject({ v: 1, accountId, userId, role: 'agent', method: 'POST', target: '/desk/api/tickets' })
+    expect(signed.bodyHash).toBe(createHash('sha256').update(options.body).digest('hex'))
+    expect(headers.get('X-Nexodesk-Signature')).toBe(createHmac('sha256', Buffer.from('19'.repeat(32), 'hex')).update(`v1\n${encoded}`).digest('hex'))
+    expect(options.redirect).toBe('manual')
+  })
+  it.each([
+    { error: new UnauthorizedError(), status: 401 },
+    { error: new ForbiddenError(), status: 403 },
+  ])('does not contact upstream when access fails ($status)', async ({ error, status }) => {
+    mocks.access.mockRejectedValue(error)
+    expect((await GET(new Request('https://suite.example.invalid/desk/api/tickets'))).status).toBe(status)
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  })
+  it('blocks cross-origin writes, forged tenants and viewer writes', async () => {
+    expect((await POST(request('/desk/api/tickets', 'https://attacker.example.invalid'))).status).toBe(403)
+    expect((await POST(request('/desk/api/tickets?tenant=other'))).status).toBe(404)
+    mocks.access.mockResolvedValue({ accountId, userId, role: 'viewer' })
+    expect((await POST(request())).status).toBe(403)
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  })
+  it('blocks sandbox paths, path traversal and oversized bodies', async () => {
+    expect((await POST(request('/desk/api/demo/nexoomni/events'))).status).toBe(404)
+    expect((await POST(request('/desk/assets/%2e%2e%2fsecret'))).status).toBe(404)
+    const oversized = new Request('https://suite.example.invalid/desk/api/tickets', {
+      method: 'POST', headers: { Origin: 'https://suite.example.invalid', 'Content-Type': 'application/json', 'X-Nexodesk-Account': accountId, 'X-Nexodesk-User': userId },
+      body: JSON.stringify({ text: 'a'.repeat(17 * 1024) }),
+    })
+    expect((await POST(oversized)).status).toBe(400)
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  })
+  it('never retries writes or follows redirects to other services', async () => {
+    mocks.fetch.mockResolvedValue(new Response(null, { status: 307, headers: { Location: 'https://other.example.invalid' } }))
+    expect((await POST(request())).status).toBe(502)
+    expect(mocks.fetch).toHaveBeenCalledOnce()
+  })
+  it('rejects stale browser context rather than writing into a newly selected account', async () => {
+    mocks.access.mockResolvedValue({ accountId: '33333333-3333-4333-8333-333333333333', userId, role: 'agent' })
+    expect((await POST(request())).status).toBe(403)
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  })
+  it('sends an unauthenticated document navigation to the existing sign-in page', async () => {
+    mocks.access.mockRejectedValue(new UnauthorizedError())
+    const response = await GET(new Request('https://suite.example.invalid/desk/'))
+    expect(response.status).toBe(303)
+    expect(response.headers.get('Location')).toBe('/login')
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  })
+})

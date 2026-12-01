@@ -162,6 +162,8 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   const { profile, profileLoading, account, accountRole, signOut } = useAuth();
   const [isPlatformOperator, setIsPlatformOperator] = useState(false);
   const [enabledModules, setEnabledModules] = useState<string[]>(['pipelines']);
+  const [deskAccountId, setDeskAccountId] = useState<string | null>(null);
+  const deskT = useTranslations('Nexodesk');
   const totalUnread = useTotalUnread();
   const unreadNotifications = useUnreadNotifications();
   const pendingCallTasks = usePendingCallTasks();
@@ -178,6 +180,29 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
       return next;
     });
   };
+  useEffect(() => {
+    if (profileLoading || !account?.id) return;
+    const controller = new AbortController();
+    const accountId = account.id;
+    const refreshDeskAccess = () => {
+      void fetch('/api/account/nexodesk', { cache: 'no-store', signal: controller.signal })
+        .then(async (response) => {
+          if (!response.ok) throw new Error('nexodesk_access_unavailable');
+          const body: unknown = await response.json();
+          return typeof body === 'object' && body !== null && 'enabled' in body && body.enabled === true;
+        })
+        .then((enabled) => { if (!controller.signal.aborted) setDeskAccountId(enabled ? accountId : null); })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setDeskAccountId(null);
+            console.error('[nexodesk] Access status unavailable');
+          }
+        });
+    };
+    refreshDeskAccess();
+    window.addEventListener('focus', refreshDeskAccess);
+    return () => { controller.abort(); window.removeEventListener('focus', refreshDeskAccess); };
+  }, [profileLoading, account?.id]);
   // Only surface the account-name strip when it actually carries
   // information. A solo user's personal account is named after them
   // (the 017 signup trigger seeds it from `full_name`), so showing it
@@ -320,6 +345,13 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
         {/* Main navigation */}
         <nav className="flex-1 overflow-y-auto px-3 py-4">
           <ul className="flex flex-col gap-1">
+            {!profileLoading && deskAccountId && deskAccountId === account?.id ? <li>
+              {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- /desk/ is served by the gateway route, so it needs a full document navigation. */}
+              <a href="/desk/" title={deskT('title')} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
+                <Building2 className="h-4 w-4 shrink-0" />
+                <span className={cn("flex-1", collapsed && "lg:hidden")}>{deskT('title')}</span>
+              </a>
+            </li> : null}
             {navItems.filter((item) => (!item.adminOnly || accountRole === 'owner' || accountRole === 'admin' || accountRole === 'supervisor') && (!item.minRole || (!!accountRole && hasMinRole(accountRole, item.minRole))) && (!item.module || enabledModules.includes(item.module)) && (accountRole !== 'agent' || AGENT_ALLOWED_PATHS.includes(item.href)) && (accountRole !== 'supervisor' || AGENT_ALLOWED_PATHS.includes(item.href) || SUPERVISOR_EXTRA_PATHS.includes(item.href) || item.minRole === 'supervisor')).map((item) => {
               const isActive =
                 pathname === item.href ||

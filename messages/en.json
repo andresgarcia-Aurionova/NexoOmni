@@ -1,4 +1,22 @@
 {
+  "Nexodesk": {
+    "title": "NexoDesk",
+    "help": "Independent help desk. Disabled by default; only the platform can enable it per customer. Disabling preserves data and blocks new requests.",
+    "account": "Select a customer",
+    "enable": "Enable NexoDesk",
+    "disable": "Disable NexoDesk",
+    "enabled": "Enabled for this customer",
+    "disabled": "Disabled for this customer",
+    "confirmEnable": "Enable NexoDesk for this customer? First verify that the pilot and migrations are ready.",
+    "confirmDisable": "Block new NexoDesk access for this customer? Data will be retained. Already authorized operations may finish.",
+    "loading": "Checking access…",
+    "saving": "Saving…",
+    "saved": "NexoDesk access updated.",
+    "retry": "Retry",
+    "loadError": "Access could not be loaded. No state was assumed.",
+    "saveError": "The change could not be confirmed. Check configuration and reload the state before retrying.",
+    "conflict": "Another operator changed access. Reload the current state."
+  },
   "ZernioConnect": {
     "title": "Connected integrations and channels",
     "description": "Connect services through their official authorization. NexoOmni unifies conversations, memory, analysis, and reports without exposing credentials to agents.",
