@@ -35,6 +35,7 @@ import type { ChannelType } from '@/types'
 import { connectChannelForProvider, isZernioConversationPlatform, type ZernioConversationPlatform } from '@/lib/zernio/channels'
 import { channelAddOnEntitlement, getAccountEntitlements } from '@/lib/account/entitlements'
 import { technicalContactPhone } from '@/lib/contacts/technical-identity'
+import { isInboundMediaAnalysisPending } from '@/lib/ai/inbound-media'
 
 export const dynamic = 'force-dynamic'
 // Zernio requires a prompt HTTP acknowledgement. The actual handling (which
@@ -1156,6 +1157,15 @@ async function processZernioWebhook(payload: Json, eventIdHeader: string | null)
         ;({ error: messageError } = await db.from('messages').insert(inboundRow))
       }
       if (messageError && !isUniqueViolation(messageError)) throw messageError
+      const { data: persistedInbound, error: persistedInboundError } = await db
+        .from('messages')
+        .select('id')
+        .eq('conversation_id', conversationRow.id)
+        .eq('message_id', messageId)
+        .maybeSingle()
+      if (persistedInboundError) {
+        console.error('[zernio] could not load persisted inbound message:', persistedInboundError.message)
+      }
       // The insert's triggers already queued this message's push in
       // web_push_outbox; deliver it now instead of waiting up to 20s for
       // the background worker tick. Claims are atomic, so a concurrent
@@ -1214,22 +1224,35 @@ async function processZernioWebhook(payload: Json, eventIdHeader: string | null)
         await flagBroadcastReplyIfAny(db, typed.account_id, contactId, conversationRow.id)
       }
       await db.rpc('auto_assign_inbound_conversation', { p_account_id: typed.account_id, p_conversation_id: conversationRow.id })
-      if (content.trim()) {
-        await evaluateCriticalCaseSafely({
+      const mediaAnalysisPending = persistedInbound?.id
+        ? await isInboundMediaAnalysisPending(db, persistedInbound.id)
+        : false
+      if (mediaAnalysisPending) {
+        await dispatchInboundAutomations({
           accountId: typed.account_id,
+          contactId,
           conversationId: conversationRow.id,
-          triggerId: `zernio:${messageId}`,
+          channelType: typed.provider as ChannelType,
+          messageText: content,
+          contactCreated,
+          isFirstInboundMessage,
+          flowConsumed: true,
         })
-      }
-      // Flows run before automations and the AI: a customer navigating a bot
-      // menu is not sending a fresh trigger word.
-      const closure = typed.provider === 'zernio_whatsapp'
+      } else {
+        if (content.trim()) {
+        await evaluateCriticalCaseSafely({
+            accountId: typed.account_id,
+            conversationId: conversationRow.id,
+          triggerId: `zernio:${messageId}`,
+          })
+        }
+        const closure = typed.provider === 'zernio_whatsapp'
         ? await getClosure(db, typed.account_id, typed.id, new Date(now))
         : null
-      const deferred = typed.provider === 'zernio_whatsapp' && !closure
+        const deferred = typed.provider === 'zernio_whatsapp' && !closure
         ? await deferredFirstInbound(db, typed.account_id, conversationRow.id, false)
         : false
-      await dispatchWithBusinessHours({
+        await dispatchWithBusinessHours({
         closed: closure !== null,
         runFlow: async (allowNewRuns) => {
           const result = await dispatchInboundToFlows({
@@ -1255,7 +1278,7 @@ async function processZernioWebhook(payload: Json, eventIdHeader: string | null)
             } catch (error) {
               console.error('[reservations] could not process a confirmation reply (zernio):', error)
             }
-          }
+            }
           if (deferred && result.consumed) {
             await deferredFirstInbound(db, typed.account_id, conversationRow.id, true)
           }
@@ -1305,7 +1328,8 @@ async function processZernioWebhook(payload: Json, eventIdHeader: string | null)
             automationReplied: false,
           })
         },
-      })
+        })
+      }
       await db.from('omnichannel_connectors').update({ status: 'active', last_event_at: now, last_error: null, updated_at: now }).eq('id', typed.id)
       if (created) await dispatchWebhookEvent(db, typed.account_id, 'conversation.created', { conversation_id: conversationRow.id, contact_id: contactId, channel_type: typed.provider, connector_id: typed.id })
       await dispatchWebhookEvent(db, typed.account_id, 'message.received', { conversation_id: conversationRow.id, contact_id: contactId, message_id: messageId, channel_type: typed.provider, content_type: contentType, text: content, media_url: mediaUrl })
