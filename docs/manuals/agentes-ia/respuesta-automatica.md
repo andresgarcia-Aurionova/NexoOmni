@@ -1,18 +1,19 @@
 ---
 title: "Respuesta automática con IA"
-description: "Configura al agente de IA para que responda solo en WhatsApp, con las reglas y el tono que definas."
+description: "Configura al agente de IA para atender con contexto, voz e imágenes en los canales habilitados."
 section: "agentes-ia"
 role: ["admin", "owner"]
 plan: ["crecimiento", "premium"]
-updated: "2026-10-04"
+updated: "2026-12-02"
 ---
 
 ## ¿Qué es?
 
-Un agente de IA que puede responder automáticamente a tus clientes por
-WhatsApp, usando el tono, las reglas y la base de conocimiento que tú
-definas — y que sabe transferir la conversación a un humano cuando
-corresponde.
+Un agente de IA que puede responder automáticamente en los canales
+habilitados, usando el tono, las reglas y la base de conocimiento que
+definas. Puede interpretar notas de voz e imágenes, mantener el contexto
+de esa conversación entre distintos días y transferirla a una persona
+cuando corresponde.
 
 ## ¿Para quién es?
 
@@ -39,6 +40,29 @@ actives).
    la respuesta).
 6. Prueba las respuestas en **Agentes IA → Playground** antes de
    activarlo con clientes reales.
+7. Si quieres que interprete medios, activa en la misma configuración
+   el análisis de imágenes y notas de voz y confirma que la cuenta tenga
+   saldo o una clave válida para esas capacidades. El archivo original no
+   se añade al contexto: NexoOmni guarda únicamente una transcripción o una
+   descripción breve derivada de él.
+
+## Cómo usa la IA los medios y el historial
+
+- Cuando una nota de voz llega, NexoOmni espera a obtener su transcripción
+  antes de ejecutar los flujos o la respuesta automática. Así, la respuesta
+  se basa en lo que dijo el cliente y no solo en que llegó un audio.
+- Cuando llega una imagen con texto adicional, se conservan ambas partes.
+  El agente puede considerar tanto el pie de imagen como una descripción
+  factual breve del contenido visual.
+- Si el análisis falla, el mensaje queda visible en la Bandeja de entrada
+  para que una persona lo atienda. La IA no debe inventar lo que contenía
+  el archivo.
+- La continuidad anterior se consulta solo dentro de la misma conversación
+  y línea conectada. Si un cliente cambia de tema, la IA puede preguntar una
+  sola vez si desea continuar el asunto anterior o comenzar uno nuevo.
+- Una queja, una solicitud de atención humana o una pregunta sin información
+  aprobada se traslada al equipo. La IA puede responder antes con un
+  reconocimiento breve y empático, sin prometer una resolución no confirmada.
 
 ## Preguntas frecuentes
 
@@ -55,8 +79,22 @@ Sí — `{{active_promotions}}` incluye todas las que cubran la fecha de
 hoy, no solo una.
 
 **¿Responde en Facebook e Instagram también?**
-Hoy la respuesta automática solo corre sobre conversaciones de
-WhatsApp — es una limitación conocida, no algo que falte activar.
+Sí, cuando ese canal esté incluido en el alcance configurado y tenga un
+conector activo. Las conversaciones y líneas siguen separadas; una conexión
+no presta contexto automáticamente a otra.
+
+**¿Necesito un agente distinto por restaurante, sede o canal?**
+Normalmente no. Es más seguro mantener un agente base con una política común
+y perfilar cada sede mediante la etiqueta de la conexión y la base de
+conocimiento: nombre comercial, tono, horario, promociones y reglas aprobadas.
+Usa agentes o cuentas separados solo cuando también necesites aislamiento de
+permisos, equipos humanos, credenciales, facturación o datos.
+
+**¿Puede confirmar reservaciones por sí sola?**
+Solo si el flujo está conectado a una fuente real de disponibilidad y recibió
+una confirmación del sistema. Sin esa evidencia, debe recopilar los datos
+necesarios y transferir; una conversación convincente no equivale a una
+reserva creada.
 
 **¿Puedo ver cuánto está costando el uso de IA?**
 Sí, en **Agentes IA → Uso** se muestra el consumo por modo (respuesta

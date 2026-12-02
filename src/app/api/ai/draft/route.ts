@@ -48,7 +48,7 @@ export async function POST(request: Request) {
     // row means "not yours / not found" either way.
     const { data: conversation, error: convErr } = await supabase
       .from('conversations')
-      .select('id')
+      .select('id, channel_type, channel_source_label')
       .eq('id', conversationId)
       .maybeSingle()
     if (convErr) {
@@ -124,6 +124,21 @@ export async function POST(request: Request) {
             nextBestAction: analysis.next_best_action,
           }
         : undefined,
+      conversationContext: analysis
+        ? {
+            summary: analysis.summary,
+            sentiment: analysis.sentiment,
+            nextBestAction: analysis.next_best_action,
+            channelType: conversation.channel_type,
+            sourceLabel: conversation.channel_source_label,
+          }
+        : {
+            summary: null,
+            sentiment: null,
+            nextBestAction: null,
+            channelType: conversation.channel_type,
+            sourceLabel: conversation.channel_source_label,
+          },
     })
 
     const { text, usage, provider, model, latencyMs } = await generateReply({

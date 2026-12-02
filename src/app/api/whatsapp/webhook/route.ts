@@ -15,6 +15,7 @@ import {
 import { isValidStatusTransition } from '@/lib/whatsapp/recipient-status-ladder'
 import { flagBroadcastReplyIfAny as flagBroadcastReplyIfAnyShared } from '@/lib/whatsapp/broadcast-reply-flag'
 import { handleAgendaProConfirmationReply } from '@/lib/agendapro/confirmation'
+import { isInboundMediaAnalysisPending } from '@/lib/ai/inbound-media'
 
 // The `after()` callback in POST runs within this route's max duration.
 // Inbound processing can fan out to per-media Meta verification calls, so
@@ -625,24 +626,28 @@ async function processMessage(
   const reengaged = conversation.status === 'closed'
   const isFirstInboundMessage = (priorCustomerMsgCount ?? 0) === 0 || reengaged
 
-  const { error: msgError } = await supabaseAdmin().from('messages').insert({
-    conversation_id: conversation.id,
-    sender_type: 'customer',
-    content_type: contentType,
-    content_text: contentText,
-    media_url: mediaUrl,
-    message_id: message.id,
-    status: 'delivered',
-    created_at: new Date(parseInt(message.timestamp) * 1000).toISOString(),
-    reply_to_message_id: replyToInternalId,
-    // Only populated for content_type='interactive'. Migration 010 added
-    // the column; null for every other content_type so existing inserts
-    // behave identically.
-    interactive_reply_id: interactiveReplyId,
-    // Which of the contact's numbers actually sent this — matters once a
-    // contact has more than one active WhatsApp number (migration 131).
-    sender_phone: senderPhone,
-  })
+  const { data: inboundMessage, error: msgError } = await supabaseAdmin()
+    .from('messages')
+    .insert({
+      conversation_id: conversation.id,
+      sender_type: 'customer',
+      content_type: contentType,
+      content_text: contentText,
+      media_url: mediaUrl,
+      message_id: message.id,
+      status: 'delivered',
+      created_at: new Date(parseInt(message.timestamp) * 1000).toISOString(),
+      reply_to_message_id: replyToInternalId,
+      // Only populated for content_type='interactive'. Migration 010 added
+      // the column; null for every other content_type so existing inserts
+      // behave identically.
+      interactive_reply_id: interactiveReplyId,
+      // Which of the contact's numbers actually sent this — matters once a
+      // contact has more than one active WhatsApp number (migration 131).
+      sender_phone: senderPhone,
+    })
+    .select('id')
+    .single()
 
   if (msgError) {
     console.error('Error inserting message:', msgError)
@@ -701,53 +706,73 @@ async function processMessage(
   // no active flows take the runner's early-exit "no_match" path
   // basically for free (one indexed SELECT for the active run).
   // ============================================================
-  const flowResult = await dispatchInboundToFlows({
-    accountId,
-    userId: configOwnerUserId,
-    contactId: contactRecord.id,
-    conversationId: conversation.id,
-    channelType: 'whatsapp',
-    message:
-      interactiveReplyId
-        ? {
-            kind: 'interactive_reply',
-            reply_id: interactiveReplyId,
-            reply_title: contentText ?? '',
-            meta_message_id: message.id,
-          }
-        : {
-            kind: 'text',
-            text: contentText ?? message.text?.body ?? '',
-            meta_message_id: message.id,
-          },
-    isFirstInboundMessage,
-  })
-  const flowConsumed = flowResult.consumed
-
-  // Fire any automations that react to this webhook event. All dispatches
-  // run here (not earlier) so the contact, conversation, and inbound
-  // message all exist before any step — including send_message — runs.
-  // The trigger list itself lives in the shared inbound dispatcher, which
-  // every channel (WhatsApp, Zernio, Meta, Yeastar Live Chat) calls.
   const inboundText = contentText ?? message.text?.body ?? ''
-  const { contentAutomationRan } = await dispatchInboundAutomations({
-    accountId,
-    contactId: contactRecord.id,
-    conversationId: conversation.id,
-    channelType: 'whatsapp',
-    messageText: inboundText,
-    interactiveReplyId,
-    contactCreated: contactOutcome.wasCreated,
-    isFirstInboundMessage,
-    flowConsumed,
-  })
+  const mediaAnalysisPending = inboundMessage?.id
+    ? await isInboundMediaAnalysisPending(supabaseAdmin(), inboundMessage.id)
+    : false
+  let flowConsumed = false
+  let contentAutomationRan = false
+  if (mediaAnalysisPending) {
+    await dispatchInboundAutomations({
+      accountId,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      channelType: 'whatsapp',
+      messageText: inboundText,
+      interactiveReplyId,
+      contactCreated: contactOutcome.wasCreated,
+      isFirstInboundMessage,
+      flowConsumed: true,
+    })
+  } else {
+    const flowResult = await dispatchInboundToFlows({
+      accountId,
+      userId: configOwnerUserId,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      channelType: 'whatsapp',
+      message:
+        interactiveReplyId
+          ? {
+              kind: 'interactive_reply',
+              reply_id: interactiveReplyId,
+              reply_title: contentText ?? '',
+              meta_message_id: message.id,
+            }
+          : {
+              kind: 'text',
+              text: inboundText,
+              meta_message_id: message.id,
+            },
+      isFirstInboundMessage,
+    })
+    flowConsumed = flowResult.consumed
+
+    const automationResult = await dispatchInboundAutomations({
+      accountId,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      channelType: 'whatsapp',
+      messageText: inboundText,
+      interactiveReplyId,
+      contactCreated: contactOutcome.wasCreated,
+      isFirstInboundMessage,
+      flowConsumed,
+    })
+    contentAutomationRan = automationResult.contentAutomationRan
+  }
 
   // AI auto-reply. Runs only for plain-text inbound the deterministic
   // flow runner did NOT consume (flows win over the LLM), and only when
   // the account has enabled it. Awaited inside `after()` (same reason as
   // the webhook dispatch below); `dispatchInboundToAiReply` owns its
   // eligibility gates + try/catch and never throws.
-  if (!flowConsumed && !interactiveReplyId && inboundText.trim()) {
+  if (
+    !mediaAnalysisPending &&
+    !flowConsumed &&
+    !interactiveReplyId &&
+    inboundText.trim()
+  ) {
     await dispatchInboundToAiReply({
       accountId,
       conversationId: conversation.id,

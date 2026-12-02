@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
     conv: null as Record<string, unknown> | null,
     autoResponders: [] as { id: string }[],
     humanMessages: 0,
+    latestCustomerAt: '2026-12-02T12:00:00.000Z',
+    latestHumanAt: null as string | null,
     claim: true as boolean,
     updatePayload: null as Record<string, unknown> | null,
     rpcCalls: [] as { name: string; args: unknown }[],
@@ -42,22 +44,36 @@ vi.mock('./admin-client', () => ({
         return chain
       }
       if (table === 'messages') {
-        // .select().eq().eq().not() → how many human agent messages exist
+        let senderType: string | null = null
         const chain = {
           select: () => chain,
-          eq: () => chain,
-          not: () => Promise.resolve({ count: h.state.humanMessages, error: null }),
+          eq: (column: string, value: unknown) => {
+            if (column === 'sender_type') senderType = String(value)
+            return chain
+          },
+          not: () => chain,
+          order: () => chain,
+          limit: () => chain,
+          maybeSingle: () =>
+            Promise.resolve({
+              data:
+                senderType === 'customer'
+                  ? { created_at: h.state.latestCustomerAt }
+                  : h.state.latestHumanAt
+                    ? { created_at: h.state.latestHumanAt }
+                    : null,
+              error: null,
+            }),
         }
         return chain
       }
-      // conversations
+      const readChain = {
+        eq: () => readChain,
+        maybeSingle: () =>
+          Promise.resolve({ data: h.state.conv, error: null }),
+      }
       return {
-        select: () => ({
-          eq: () => ({
-            maybeSingle: () =>
-              Promise.resolve({ data: h.state.conv, error: null }),
-          }),
-        }),
+        select: () => readChain,
         update: (payload: Record<string, unknown>) => {
           h.state.updatePayload = payload
           return { eq: () => Promise.resolve({ error: null }) }
@@ -105,6 +121,8 @@ beforeEach(() => {
   }
   h.state.autoResponders = []
   h.state.humanMessages = 0
+  h.state.latestCustomerAt = '2026-12-02T12:00:00.000Z'
+  h.state.latestHumanAt = null
   h.state.claim = true
   h.state.updatePayload = null
   h.state.rpcCalls = []
@@ -210,10 +228,18 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
     expect(h.engineSendText).toHaveBeenCalled()
   })
 
-  it('skips once a human agent has written in the thread', async () => {
-    h.state.humanMessages = 1
+  it('skips while a human agent reply is newer than the latest customer message', async () => {
+    h.state.latestHumanAt = '2026-12-02T12:01:00.000Z'
     await dispatchInboundToAiReply(ARGS)
     expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('does not let an old human reply mute a reactivated conversation', async () => {
+    h.state.humanMessages = 1
+    h.state.latestHumanAt = '2026-12-01T12:00:00.000Z'
+    h.state.latestCustomerAt = '2026-12-02T12:00:00.000Z'
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalled()
   })
 
   it('skips when auto-reply was disabled on this conversation', async () => {
@@ -245,6 +271,24 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
 })
 
 describe('dispatchInboundToAiReply — handoff', () => {
+  it('sends a brief handoff acknowledgment before pausing the bot', async () => {
+    h.generateReply.mockResolvedValue({
+      text: 'Lamento la experiencia. Te comunicaré con una persona.',
+      handoff: true,
+      handoffQueue: null,
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: 'Lamento la experiencia. Te comunicaré con una persona.',
+      }),
+    )
+    expect(h.state.rpcCalls).toHaveLength(1)
+    expect(h.state.updatePayload).toMatchObject({
+      ai_autoreply_disabled: true,
+    })
+  })
+
   it('disables auto-reply, writes a summary, and does not send on handoff', async () => {
     h.generateReply.mockResolvedValue({ text: '', handoff: true, handoffQueue: null })
     await dispatchInboundToAiReply(ARGS)

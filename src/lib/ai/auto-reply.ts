@@ -110,13 +110,34 @@ export async function evaluateAutoReplyGates(
   // "A human owns this thread" must mean a person actually wrote in it, not
   // merely that routing put a name on it: queue auto-assignment stamps an
   // assignee on every inbound, which silenced the agent account-wide.
-  const { count: humanMessages } = await db
-    .from('messages')
-    .select('id', { count: 'exact', head: true })
-    .eq('conversation_id', conversationId)
-    .eq('sender_type', 'agent')
-    .not('sender_id', 'is', null);
-  if ((humanMessages ?? 0) > 0)
+  const [latestCustomerResult, latestHumanResult] = await Promise.all([
+    db
+      .from('messages')
+      .select('created_at')
+      .eq('conversation_id', conversationId)
+      .eq('sender_type', 'customer')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    db
+      .from('messages')
+      .select('created_at')
+      .eq('conversation_id', conversationId)
+      .eq('sender_type', 'agent')
+      .not('sender_id', 'is', null)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+  if (latestCustomerResult.error) return { ok: false, reason: 'customer_history_error' };
+  if (latestHumanResult.error) return { ok: false, reason: 'human_history_error' };
+  const latestCustomerAt = latestCustomerResult.data?.created_at
+    ? new Date(latestCustomerResult.data.created_at).getTime()
+    : 0;
+  const latestHumanAt = latestHumanResult.data?.created_at
+    ? new Date(latestHumanResult.data.created_at).getTime()
+    : 0;
+  if (latestHumanAt > latestCustomerAt)
     return { ok: false, reason: 'human_agent_already_replied' };
 
   // Cheap early-out; the authoritative cap check is the atomic claim in the
@@ -141,14 +162,14 @@ export async function evaluateAutoReplyGates(
 /**
  * AI auto-reply for a freshly-arrived inbound message.
  *
- * Invoked from the WhatsApp webhook's `after()` block, only when no
+ * Invoked from an inbound webhook after processing, only when no
  * deterministic flow consumed the message (flows win). Mirrors the flow
  * runner's contract: it owns its try/catch and NEVER throws — a failing
  * or slow LLM call must not affect the webhook's 200 to Meta.
  *
  * Eligibility gates (any → silent no-op):
  *   - AI off / auto-reply disabled for the account
- *   - a human agent is assigned (they own the thread)
+ *   - a human agent replied after the latest customer message
  *   - auto-reply was disabled for this conversation (prior handoff)
  *   - the per-conversation reply cap is reached
  *   - there's nothing to reply to
@@ -181,6 +202,35 @@ export async function dispatchInboundToAiReply(
 
     const messages = await buildConversationContext(db, conversationId);
     if (messages.length === 0) return;
+
+    const [{ data: conversationContext, error: conversationError }, { data: analysis, error: analysisError }] =
+      await Promise.all([
+        db
+          .from('conversations')
+          .select('channel_type, channel_source_label')
+          .eq('id', conversationId)
+          .eq('account_id', accountId)
+          .maybeSingle(),
+        db
+          .from('ai_conversation_analyses')
+          .select('summary, sentiment, next_best_action')
+          .eq('conversation_id', conversationId)
+          .eq('source', 'whatsapp')
+          .eq('status', 'completed')
+          .maybeSingle(),
+      ]);
+    if (conversationError) {
+      console.warn(
+        '[ai auto-reply] conversation context unavailable:',
+        conversationError.message
+      );
+    }
+    if (analysisError) {
+      console.warn(
+        '[ai auto-reply] prior analysis unavailable:',
+        analysisError.message
+      );
+    }
 
     // Account-wide throttle on the shared provider credential. The per-conversation
     // cap bounds one thread; this bounds a burst across many threads (a
@@ -223,6 +273,16 @@ export async function dispatchInboundToAiReply(
       mode: 'auto_reply',
       knowledge,
       handoffQueues: routableQueues.map((q) => q.name),
+      conversationContext:
+        conversationContext || analysis
+          ? {
+              summary: analysis?.summary ?? null,
+              sentiment: analysis?.sentiment ?? null,
+              nextBestAction: analysis?.next_best_action ?? null,
+              channelType: conversationContext?.channel_type ?? args.channelType,
+              sourceLabel: conversationContext?.channel_source_label ?? null,
+            }
+          : undefined,
     });
 
     const { text, handoff, handoffQueue, usage, provider, model, latencyMs } =
@@ -300,6 +360,23 @@ export async function dispatchInboundToAiReply(
           );
         }
       }
+      if (text) {
+        const sent = await claimAndSendAiReply({
+          db,
+          accountId,
+          conversationId,
+          contactId,
+          configOwnerUserId,
+          channelType: args.channelType,
+          maxReplies: config.autoReplyMaxPerConversation,
+          text,
+        });
+        if (!sent) {
+          console.info(
+            `[ai auto-reply] handoff acknowledgment not sent for ${conversationId}.`
+          );
+        }
+      }
       return;
     }
 
@@ -308,44 +385,63 @@ export async function dispatchInboundToAiReply(
     // another inbound just took the last slot, `claimed` is false and we
     // skip the send. (We consume a slot slightly before the send lands —
     // fail-safe: under-reply rather than over-reply.)
-    const { data: claimed, error: claimErr } = await db.rpc(
-      'claim_ai_reply_slot',
-      {
-        conversation_id: conversationId,
-        max_replies: config.autoReplyMaxPerConversation,
-      }
-    );
-    if (claimErr) {
-      // A real error here (vs. losing the cap race) is almost always a
-      // deploy issue — e.g. `claim_ai_reply_slot` not EXECUTE-able by the
-      // service role, or the migration not applied. Log it loudly: a
-      // silent return makes "auto-reply never fires" undiagnosable.
-      console.error('[ai auto-reply] claim_ai_reply_slot failed:', claimErr);
-      return;
-    }
-    if (claimed !== true) return; // lost the per-conversation cap race
-
-    if (args.channelType && args.channelType !== 'whatsapp') {
-      await sendOmnichannelText(db, {
-        accountId,
-        conversationId,
-        text,
-        senderType: 'bot',
-        aiGenerated: true,
-      });
-      return;
-    }
-
-    await engineSendText({
+    await claimAndSendAiReply({
+      db,
       accountId,
-      userId: configOwnerUserId,
       conversationId,
       contactId,
+      configOwnerUserId,
+      channelType: args.channelType,
+      maxReplies: config.autoReplyMaxPerConversation,
       text,
-      aiGenerated: true,
     });
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err);
+  }
+
+  async function claimAndSendAiReply(args: {
+    db: ReturnType<typeof supabaseAdmin>;
+    accountId: string;
+    conversationId: string;
+    contactId: string;
+    configOwnerUserId: string;
+    channelType?: ChannelType;
+    maxReplies: number;
+    text: string;
+  }): Promise<boolean> {
+    const { data: claimed, error: claimErr } = await args.db.rpc(
+      'claim_ai_reply_slot',
+      {
+        conversation_id: args.conversationId,
+        max_replies: args.maxReplies,
+      }
+    );
+    if (claimErr) {
+      console.error('[ai auto-reply] claim_ai_reply_slot failed:', claimErr);
+      return false;
+    }
+    if (claimed !== true) return false;
+
+    if (args.channelType && args.channelType !== 'whatsapp') {
+      await sendOmnichannelText(args.db, {
+        accountId: args.accountId,
+        conversationId: args.conversationId,
+        text: args.text,
+        senderType: 'bot',
+        aiGenerated: true,
+      });
+      return true;
+    }
+
+    await engineSendText({
+      accountId: args.accountId,
+      userId: args.configOwnerUserId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      text: args.text,
+      aiGenerated: true,
+    });
+    return true;
   }
 }
 

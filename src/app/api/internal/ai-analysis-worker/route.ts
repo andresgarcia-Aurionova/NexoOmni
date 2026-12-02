@@ -33,6 +33,8 @@ import { processWebPushOutbox } from '@/lib/notifications/web-push'
 import { processCreditCallPauses } from '@/lib/zernio/call-credit-pause'
 import { processAiCreditExpirations } from '@/lib/ai/credit-expiration'
 import { processAiCreditAlertEmails } from '@/lib/notifications/ai-credit-alerts'
+import { dispatchAnalyzedMediaInbound } from '@/lib/ai/inbound-media'
+import type { ChannelType } from '@/types'
 
 /** How far ahead of a task's due_at the reminder notification fires. */
 const TASK_REMINDER_LEAD_MINUTES = 10
@@ -40,7 +42,22 @@ const TASK_REMINDER_LEAD_MINUTES = 10
 export const maxDuration = 120
 
 type Job = { id: string; account_id: string; conversation_id: string; attempts: number; conversation: { contact_id: string } | { contact_id: string }[] | null }
-type MediaJob = { id: string; account_id: string; conversation_id: string; message_id: string; kind: 'image' | 'voice_note'; conversation: { channel_type: string | null } | { channel_type: string | null }[] | null }
+type MediaJob = {
+  id: string
+  account_id: string
+  conversation_id: string
+  message_id: string
+  kind: 'image' | 'voice_note'
+  conversation: {
+    channel_type: string | null
+    user_id: string | null
+    contact_id: string
+  } | {
+    channel_type: string | null
+    user_id: string | null
+    contact_id: string
+  }[] | null
+}
 type AppointmentReminderJob = {
   id: string
   account_id: string
@@ -564,7 +581,7 @@ async function analyzeMedia(
 async function processMediaJobs(db: ReturnType<typeof supabaseAdmin>) {
   const { data: jobs, error } = await db
     .from('ai_media_analysis_jobs')
-    .select('id, account_id, conversation_id, message_id, kind, conversation:conversations(channel_type)')
+    .select('id, account_id, conversation_id, message_id, kind, conversation:conversations(channel_type, user_id, contact_id)')
     .eq('status', 'queued')
     .order('created_at')
     .limit(3)
@@ -614,10 +631,7 @@ async function processMediaJobs(db: ReturnType<typeof supabaseAdmin>) {
         const messagePatch = job.kind === 'image'
           ? { media_analysis_status: 'completed', media_description: value, media_transcript: null, media_analyzed_at: new Date().toISOString(), media_analysis_error: null }
           : { media_analysis_status: 'completed', media_transcript: value, media_description: null, media_analyzed_at: new Date().toISOString(), media_analysis_error: null }
-        const { error: messageError } = await db.from('messages').update(messagePatch).eq('id', job.message_id)
-        if (messageError) throw messageError
-        await db.from('ai_media_analysis_jobs').update({ status: 'completed', error_message: null }).eq('id', job.id)
-        await db.rpc('queue_ai_analysis_job', { p_account_id: job.account_id, p_conversation_id: job.conversation_id, p_trigger: 'manual', p_delay: '0 minutes' })
+        await finishAnalyzedMediaJob(db, job, messagePatch)
         completed++; continue
       }
       if (directCdnChannel) {
@@ -627,10 +641,7 @@ async function processMediaJobs(db: ReturnType<typeof supabaseAdmin>) {
         const messagePatch = job.kind === 'image'
           ? { media_analysis_status: 'completed', media_description: value, media_transcript: null, media_analyzed_at: new Date().toISOString(), media_analysis_error: null }
           : { media_analysis_status: 'completed', media_transcript: value, media_description: null, media_analyzed_at: new Date().toISOString(), media_analysis_error: null }
-        const { error: messageError } = await db.from('messages').update(messagePatch).eq('id', job.message_id)
-        if (messageError) throw messageError
-        await db.from('ai_media_analysis_jobs').update({ status: 'completed', error_message: null }).eq('id', job.id)
-        await db.rpc('queue_ai_analysis_job', { p_account_id: job.account_id, p_conversation_id: job.conversation_id, p_trigger: 'manual', p_delay: '0 minutes' })
+        await finishAnalyzedMediaJob(db, job, messagePatch)
         completed++; continue
       }
       if (storagePath) {
@@ -642,10 +653,7 @@ async function processMediaJobs(db: ReturnType<typeof supabaseAdmin>) {
         const messagePatch = job.kind === 'image'
           ? { media_analysis_status: 'completed', media_description: value, media_transcript: null, media_analyzed_at: new Date().toISOString(), media_analysis_error: null }
           : { media_analysis_status: 'completed', media_transcript: value, media_description: null, media_analyzed_at: new Date().toISOString(), media_analysis_error: null }
-        const { error: messageError } = await db.from('messages').update(messagePatch).eq('id', job.message_id)
-        if (messageError) throw messageError
-        await db.from('ai_media_analysis_jobs').update({ status: 'completed', error_message: null }).eq('id', job.id)
-        await db.rpc('queue_ai_analysis_job', { p_account_id: job.account_id, p_conversation_id: job.conversation_id, p_trigger: 'manual', p_delay: '0 minutes' })
+        await finishAnalyzedMediaJob(db, job, messagePatch)
         completed++; continue
       }
       const { data: whatsapp } = await db.from('whatsapp_config').select('access_token').eq('account_id', job.account_id).maybeSingle()
@@ -658,12 +666,7 @@ async function processMediaJobs(db: ReturnType<typeof supabaseAdmin>) {
       const messagePatch = job.kind === 'image'
         ? { media_analysis_status: 'completed', media_description: value, media_transcript: null, media_analyzed_at: new Date().toISOString(), media_analysis_error: null }
         : { media_analysis_status: 'completed', media_transcript: value, media_description: null, media_analyzed_at: new Date().toISOString(), media_analysis_error: null }
-      const { error: messageError } = await db.from('messages').update(messagePatch).eq('id', job.message_id)
-      if (messageError) throw messageError
-      await db.from('ai_media_analysis_jobs').update({ status: 'completed', error_message: null }).eq('id', job.id)
-      // Refresh the conversation intelligence from the safely-derived text,
-      // never from the original binary attachment.
-      await db.rpc('queue_ai_analysis_job', { p_account_id: job.account_id, p_conversation_id: job.conversation_id, p_trigger: 'manual', p_delay: '0 minutes' })
+      await finishAnalyzedMediaJob(db, job, messagePatch)
       completed++
     } catch (cause) {
       const message = cause instanceof Error ? cause.message.slice(0, 500) : 'Error desconocido'
@@ -673,6 +676,59 @@ async function processMediaJobs(db: ReturnType<typeof supabaseAdmin>) {
     }
   }
   return { completed, skipped, failed }
+}
+
+async function finishAnalyzedMediaJob(
+  db: ReturnType<typeof supabaseAdmin>,
+  job: MediaJob,
+  messagePatch: {
+    media_analysis_status: string
+    media_description: string | null
+    media_transcript: string | null
+    media_analyzed_at: string
+    media_analysis_error: null
+  },
+) {
+  const { error: messageError } = await db
+    .from('messages')
+    .update(messagePatch)
+    .eq('id', job.message_id)
+  if (messageError) throw messageError
+
+  const { error: jobError } = await db
+    .from('ai_media_analysis_jobs')
+    .update({ status: 'completed', error_message: null })
+    .eq('id', job.id)
+  if (jobError) throw jobError
+
+  await db.rpc('queue_ai_analysis_job', {
+    p_account_id: job.account_id,
+    p_conversation_id: job.conversation_id,
+    p_trigger: 'manual',
+    p_delay: '0 minutes',
+  })
+
+  const conversation = Array.isArray(job.conversation)
+    ? job.conversation[0]
+    : job.conversation
+  if (
+    conversation?.user_id &&
+    conversation.contact_id &&
+    conversation.channel_type
+  ) {
+    await dispatchAnalyzedMediaInbound(db, {
+      accountId: job.account_id,
+      conversationId: job.conversation_id,
+      contactId: conversation.contact_id,
+      configOwnerUserId: conversation.user_id,
+      channelType: conversation.channel_type as ChannelType,
+      messageId: job.message_id,
+    })
+  } else {
+    console.error(
+      `[ai media] completed job ${job.id} without routable conversation context; no automatic reply was dispatched.`,
+    )
+  }
 }
 
 async function finishMediaJob(

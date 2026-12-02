@@ -23,6 +23,7 @@ import { isValidStatusTransition } from '@/lib/whatsapp/recipient-status-ladder'
 import { flagBroadcastReplyIfAny } from '@/lib/whatsapp/broadcast-reply-flag'
 import { handleAgendaProConfirmationReply } from '@/lib/agendapro/confirmation'
 import type { ChannelType } from '@/types'
+import { isInboundMediaAnalysisPending } from '@/lib/ai/inbound-media'
 
 export const dynamic = 'force-dynamic'
 // Zernio requires a prompt HTTP acknowledgement. The actual handling (which
@@ -933,6 +934,15 @@ async function processZernioWebhook(payload: Json, eventIdHeader: string | null)
         ;({ error: messageError } = await db.from('messages').insert(inboundRow))
       }
       if (messageError && !isUniqueViolation(messageError)) throw messageError
+      const { data: persistedInbound, error: persistedInboundError } = await db
+        .from('messages')
+        .select('id')
+        .eq('conversation_id', conversationRow.id)
+        .eq('message_id', messageId)
+        .maybeSingle()
+      if (persistedInboundError) {
+        console.error('[zernio] could not load persisted inbound message:', persistedInboundError.message)
+      }
       // The insert's triggers already queued this message's push in
       // web_push_outbox; deliver it now instead of waiting up to 20s for
       // the background worker tick. Claims are atomic, so a concurrent
@@ -999,36 +1009,52 @@ async function processZernioWebhook(payload: Json, eventIdHeader: string | null)
         }
       }
       await db.rpc('auto_assign_inbound_conversation', { p_account_id: typed.account_id, p_conversation_id: conversationRow.id })
-      // Flows run before automations and the AI: a customer navigating a bot
-      // menu is not sending a fresh trigger word.
-      const { consumed: flowConsumed } = await dispatchInboundToFlows({
-        accountId: typed.account_id,
-        userId: auditUserId,
-        contactId,
-        conversationId: conversationRow.id,
-        channelType: typed.provider as ChannelType,
-        message: { kind: 'text', text: content, meta_message_id: messageId },
-        isFirstInboundMessage,
-      })
-      const { contentAutomationRan } = await dispatchInboundAutomations({
-        accountId: typed.account_id,
-        contactId,
-        conversationId: conversationRow.id,
-        channelType: typed.provider as ChannelType,
-        messageText: content,
-        contactCreated,
-        isFirstInboundMessage,
-        flowConsumed,
-      })
-      if (!flowConsumed && content.trim()) {
-        await dispatchInboundToAiReply({
+      const mediaAnalysisPending = persistedInbound?.id
+        ? await isInboundMediaAnalysisPending(db, persistedInbound.id)
+        : false
+      if (mediaAnalysisPending) {
+        await dispatchInboundAutomations({
           accountId: typed.account_id,
-          conversationId: conversationRow.id,
           contactId,
-          configOwnerUserId: auditUserId,
+          conversationId: conversationRow.id,
           channelType: typed.provider as ChannelType,
-          automationReplied: contentAutomationRan,
+          messageText: content,
+          contactCreated,
+          isFirstInboundMessage,
+          flowConsumed: true,
         })
+      } else {
+        // Flows run before automations and the AI: a customer navigating a bot
+        // menu is not sending a fresh trigger word.
+        const { consumed: flowConsumed } = await dispatchInboundToFlows({
+          accountId: typed.account_id,
+          userId: auditUserId,
+          contactId,
+          conversationId: conversationRow.id,
+          channelType: typed.provider as ChannelType,
+          message: { kind: 'text', text: content, meta_message_id: messageId },
+          isFirstInboundMessage,
+        })
+        const { contentAutomationRan } = await dispatchInboundAutomations({
+          accountId: typed.account_id,
+          contactId,
+          conversationId: conversationRow.id,
+          channelType: typed.provider as ChannelType,
+          messageText: content,
+          contactCreated,
+          isFirstInboundMessage,
+          flowConsumed,
+        })
+        if (!flowConsumed && content.trim()) {
+          await dispatchInboundToAiReply({
+            accountId: typed.account_id,
+            conversationId: conversationRow.id,
+            contactId,
+            configOwnerUserId: auditUserId,
+            channelType: typed.provider as ChannelType,
+            automationReplied: contentAutomationRan,
+          })
+        }
       }
       await db.from('omnichannel_connectors').update({ status: 'active', last_event_at: now, last_error: null, updated_at: now }).eq('id', typed.id)
       if (created) await dispatchWebhookEvent(db, typed.account_id, 'conversation.created', { conversation_id: conversationRow.id, contact_id: contactId, channel_type: typed.provider, connector_id: typed.id })

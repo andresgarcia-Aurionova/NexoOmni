@@ -50,4 +50,44 @@ describe('buildConversationContext', () => {
     )
     expect(out).toEqual([{ role: 'user', content: 'real' }])
   })
+
+  it('keeps a caption together with its analyzed image description', async () => {
+    const out = await buildConversationContext(
+      fakeDb([
+        {
+          sender_type: 'customer',
+          content_text: 'Esta es la foto de la mesa',
+          media_description: 'Una mesa montada para seis personas',
+        },
+      ]),
+      'conv-1',
+    )
+    expect(out).toEqual([
+      {
+        role: 'user',
+        content:
+          'Esta es la foto de la mesa\n[Imagen recibida: Una mesa montada para seis personas]',
+      },
+    ])
+  })
+
+  it('uses a transcription when the media placeholder is not meaningful text', async () => {
+    const out = await buildConversationContext(
+      fakeDb([
+        {
+          sender_type: 'customer',
+          content_text: '[Mensaje sin texto]',
+          media_transcript: 'Quiero reservar para mi cumpleaños',
+        },
+      ]),
+      'conv-1',
+    )
+    expect(out).toEqual([
+      {
+        role: 'user',
+        content:
+          '[Nota de voz transcrita: Quiero reservar para mi cumpleaños]',
+      },
+    ])
+  })
 })
