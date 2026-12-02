@@ -35,6 +35,13 @@ import type { ChannelType } from '@/types'
 import { connectChannelForProvider, isZernioConversationPlatform, type ZernioConversationPlatform } from '@/lib/zernio/channels'
 import { channelAddOnEntitlement, getAccountEntitlements } from '@/lib/account/entitlements'
 import { technicalContactPhone } from '@/lib/contacts/technical-identity'
+import {
+  EXPIRED_RECEIPT_DETAIL,
+  parseRecoveryDetail,
+  recoveryDetail,
+  STALE_RECEIPT_MS,
+  staleReceiptAction,
+} from '@/lib/zernio/receipt-recovery'
 
 export const dynamic = 'force-dynamic'
 // Zernio requires a prompt HTTP acknowledgement. The actual handling (which
@@ -315,8 +322,76 @@ async function registerReceipt(
     payload,
   })
   if (!error) return true
-  if (isUniqueViolation(error)) return false
+  if (isUniqueViolation(error)) return reclaimInterruptedReceipt(db, connector.id, eventId)
   throw error
+}
+
+/**
+ * Returns true only when this run atomically took over a receipt whose
+ * previous run was abandoned; expired ones are closed as `failed` so they
+ * stop looking in-flight.
+ */
+async function reclaimInterruptedReceipt(db: ReturnType<typeof admin>, connectorId: string, eventId: string) {
+  const { data: previous, error } = await db.from('zernio_webhook_receipts')
+    .select('received_at, detail')
+    .eq('connector_id', connectorId)
+    .eq('external_message_id', eventId)
+    .eq('outcome', 'processing')
+    .maybeSingle()
+  if (error) throw error
+  if (!previous) return false
+  const action = staleReceiptAction({ receivedAt: previous.received_at, detail: previous.detail })
+  if (action === 'wait') return false
+
+  const now = new Date().toISOString()
+  const attempt = parseRecoveryDetail(previous.detail).attempt + 1
+  let claim = db.from('zernio_webhook_receipts')
+    .update(action === 'retry'
+      ? { detail: recoveryDetail(attempt, now) }
+      : { outcome: 'failed', detail: EXPIRED_RECEIPT_DETAIL, processed_at: now })
+    .eq('connector_id', connectorId)
+    .eq('external_message_id', eventId)
+    .eq('outcome', 'processing')
+  claim = previous.detail === null ? claim.is('detail', null) : claim.eq('detail', previous.detail)
+  const { data: claimed, error: claimError } = await claim.select('id')
+  if (claimError) throw claimError
+  if (!claimed?.length) return false
+  if (action === 'expire') {
+    console.warn('[zernio] interrupted inbound event expired without retry', { connectorId, eventId })
+    return false
+  }
+  console.warn('[zernio] retrying interrupted inbound event', { connectorId, eventId, attempt })
+  return true
+}
+
+let lastInterruptedSweepAt = 0
+
+async function recoverInterruptedReceipts() {
+  if (Date.now() - lastInterruptedSweepAt < 60_000) return
+  lastInterruptedSweepAt = Date.now()
+  const db = admin()
+  const { data, error } = await db.from('zernio_webhook_receipts')
+    .select('connector_id, external_message_id, event_type, received_at, detail, payload')
+    .eq('outcome', 'processing')
+    .lt('received_at', new Date(Date.now() - STALE_RECEIPT_MS).toISOString())
+    .order('received_at', { ascending: true })
+    .limit(10)
+  if (error) {
+    console.error('[zernio] interrupted receipt sweep failed:', error.message)
+    return
+  }
+  for (const row of data ?? []) {
+    const action = staleReceiptAction({ receivedAt: row.received_at, detail: row.detail })
+    if (action === 'wait') continue
+    if (action === 'expire') {
+      await reclaimInterruptedReceipt(db, row.connector_id, row.external_message_id)
+      continue
+    }
+    const stored = record(row.payload)
+    // The stored event goes through the full path again (connector, add-on,
+    // receipt claim), so a paused connector or a concurrent retry is respected.
+    await processZernioWebhook({ ...stored, event: text(stored.event) || row.event_type }, row.external_message_id)
+  }
 }
 
 async function syncZernioContactEvent(db: ReturnType<typeof admin>, event: Json, eventId: string) {
@@ -725,6 +800,13 @@ export async function POST(request: Request) {
       await processZernioWebhook(backgroundPayload, eventIdHeader)
     })
   }
+  after(async () => {
+    try {
+      await recoverInterruptedReceipts()
+    } catch (error) {
+      console.error('[zernio] interrupted receipt recovery failed:', error)
+    }
+  })
   return NextResponse.json({ ok: true })
 }
 
@@ -1156,6 +1238,13 @@ async function processZernioWebhook(payload: Json, eventIdHeader: string | null)
         ;({ error: messageError } = await db.from('messages').insert(inboundRow))
       }
       if (messageError && !isUniqueViolation(messageError)) throw messageError
+      if (messageError) {
+        // Already stored by an earlier (interrupted or duplicate) run: replaying
+        // flows, automations or the AI would answer the customer twice.
+        await db.from('zernio_webhook_receipts').update({ outcome: 'processed', detail: 'Mensaje ya registrado previamente.', processed_at: now })
+          .eq('connector_id', typed.id).eq('external_message_id', externalEventId)
+        continue
+      }
       // The insert's triggers already queued this message's push in
       // web_push_outbox; deliver it now instead of waiting up to 20s for
       // the background worker tick. Claims are atomic, so a concurrent
