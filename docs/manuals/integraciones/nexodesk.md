@@ -76,8 +76,32 @@ La respuesta del panel incluye `events`: `active`, `disabled` o `error`; si es
   la siguiente consulta. No equivale a borrar ni a revocar datos locales del navegador.
 - Un origen compartido implica confianza compartida frente a XSS. No se reenvian
   cookies al otro VPS, pero los scripts siguen bajo el mismo origen web.
-- Este piloto es para personal interno. Las organizaciones del ticket no limitan
-  visibilidad y no hay portal separado de solicitantes externos.
+- Este acceso es para personal interno. Los solicitantes externos solo ven el portal
+  de seguimiento de su propio ticket (ver **Portal de soporte**).
+
+## Rutas de apoyo para NexoDesk 0.5
+
+Todas exigen sesion, NexoDesk habilitado y rol agente o superior; NexoDesk las llama
+desde el navegador bajo el mismo dominio.
+
+- `GET /api/nexodesk/templates?conversation_id=`: plantillas de WhatsApp aprobadas del
+  canal de la conversacion, ruta de envio (`/api/whatsapp/send` o
+  `/api/omnichannel/zernio/send`) y si la ventana de 24 h sigue abierta. El envio usa
+  las rutas existentes, por lo que aplica las mismas validaciones y genera `message.sent`.
+- `GET /api/nexodesk/call-summary?call_id=&phone=&at=`: transcripcion y resumen de una
+  llamada del conmutador (requiere telefonia Yeastar). Busca por id de llamada y, si no
+  coincide, por numero dentro de ±10 min. Un agente solo ve sus llamadas; supervisor o
+  superior ve las de la cuenta. Las grabaciones no se exponen.
+
+## Portal de soporte
+
+`/soporte/<token>` es publico y sin sesion: muestra estado, linea de tiempo y solucion
+de un solo ticket, articulos publicados de la base de conocimiento y la encuesta de
+satisfaccion (1-5). NexoDesk genera el token (32 bytes, solo se guarda su hash, con
+caducidad). NexoOmni nunca expone NexoDesk al navegador: el servidor llama a
+`NEXODESK_INTERNAL_URL/desk/integrations/nexoomni/portal` firmando `t=…,v1=…` con una
+clave derivada (`nexodesk-portal:v1`). Limite por IP: 30 consultas y 10 calificaciones
+por minuto. La pagina envia `no-referrer` y `noindex`.
 
 ## Operacion segura
 

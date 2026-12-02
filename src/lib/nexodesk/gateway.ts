@@ -40,7 +40,8 @@ export function signNexodeskRequest(
 export function isNexodeskTarget(path: string) {
   return path === '/desk' || path === '/desk/' || path === '/desk/favicon.svg' ||
     /^\/desk\/assets\/[a-zA-Z0-9_-]+\.(js|css)$/.test(path) ||
-    /^\/desk\/api\/(?:session|tasks|settings|reports|agents|calls|tickets(?:\/[1-9]\d*(?:\/(?:events|notes|messages|reply|merge|suggestions|tasks(?:\/[1-9]\d*)?))?)?)$/.test(path) ||
+    /^\/desk\/api\/(?:session|tasks|settings|reports|agents|calls|tickets(?:\/bulk|\/[1-9]\d*(?:\/(?:events|notes|messages|reply|merge|suggestions|presence|portal-link|problem|assist|tasks(?:\/[1-9]\d*)?))?)?)$/.test(path) ||
+    /^\/desk\/api\/(?:problems(?:\/[1-9]\d*)?|changes(?:\/[1-9]\d*(?:\/decision)?)?|catalog(?:\/[1-9]\d*(?:\/request)?)?)$/.test(path) ||
     /^\/desk\/api\/inbox(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:messages|ticket|resolve|reply))?$/.test(path) ||
     /^\/desk\/api\/kb(?:\/[1-9]\d*(?:\/use)?)?$/.test(path)
 }

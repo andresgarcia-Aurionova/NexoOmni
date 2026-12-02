@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/whatsapp/encryption', () => ({ encrypt: (value: string) => `enc:${value}` }))
 import { ensureNexodeskEndpoint, nexodeskEventSecret, verifyNexodeskReplySignature } from './events'
+import { signPortalBody } from './portal'
+import { templateParamCount } from './templates'
+import { pickCallTranscription, type CallSummaryRow } from './call-summary'
 
 const key = Buffer.from('19'.repeat(32), 'hex')
 const accountId = '11111111-1111-4111-8111-111111111111'
@@ -65,5 +68,25 @@ describe('ensureNexodeskEndpoint', () => {
     existing = { id: 'endpoint-1' }
     expect(await ensureNexodeskEndpoint(admin as never, accountId, false)).toEqual({ events: 'disabled' })
     expect(calls).toEqual([{ op: 'update', values: { is_active: false } }])
+  })
+})
+
+describe('NexoDesk helpdesk extensions', () => {
+  it('signs portal requests with the key NexoDesk derives for the portal', () => {
+    const raw = `{"action":"view","token":"${'A'.repeat(43)}"}`
+    expect(signPortalBody(raw, key, 1_700_000_000_000))
+      .toBe('t=1700000000,v1=26eda851e3161b137371867d15fdefc64007c728d0eebf079d8a63cc732e176e')
+  })
+  it('asks for one value per WhatsApp template placeholder', () => {
+    expect(templateParamCount('Hola {{1}}, tu folio {{ 3 }} sigue abierto. {{1}}')).toBe(3)
+    expect(templateParamCount('Sin variables')).toBe(0)
+  })
+  it('matches a call by PBX id first and otherwise by number near the call time', () => {
+    const row = (callId: string, phone: string, startedAt: string) => ({ call_id: callId, session_call_id: null, customer_phone: phone, started_at: startedAt } as CallSummaryRow)
+    const rows = [row('a', '+52 55 1234 5678', '2026-12-02T10:00:00Z'), row('b', '5512345678', '2026-12-02T10:07:00Z'), row('c', '5599999999', '2026-12-02T10:06:00Z')]
+    const at = new Date('2026-12-02T10:06:00Z')
+    expect(pickCallTranscription(rows, { callId: 'a', phone: null, at: null })?.call_id).toBe('a')
+    expect(pickCallTranscription(rows, { callId: 'unknown', phone: '+525512345678', at })?.call_id).toBe('b')
+    expect(pickCallTranscription(rows, { callId: null, phone: '5512345678', at: new Date('2026-12-02T11:00:00Z') })).toBeNull()
   })
 })

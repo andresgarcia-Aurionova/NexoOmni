@@ -74,7 +74,9 @@ describe('NexoDesk same-origin gateway', () => {
     '/desk/api/inbox', '/desk/api/inbox/33333333-3333-4333-8333-333333333333/reply',
     '/desk/api/tickets/7/reply', '/desk/api/tickets/7/messages', '/desk/api/tickets/7/suggestions',
     '/desk/api/kb', '/desk/api/kb/4/use', '/desk/api/settings', '/desk/api/reports', '/desk/api/calls',
-  ])('forwards the 0.2 helpdesk module path %s', async (path) => {
+    '/desk/api/tickets/bulk', '/desk/api/tickets/7/presence', '/desk/api/tickets/7/portal-link', '/desk/api/tickets/7/problem',
+    '/desk/api/tickets/7/assist', '/desk/api/problems/3', '/desk/api/changes/2/decision', '/desk/api/catalog/5/request',
+  ])('forwards the helpdesk module path %s', async (path) => {
     expect((await POST(request(path))).status).toBe(200)
     expect(mocks.fetch.mock.calls[0][0]).toBe(`https://desk-private.example.invalid${path}`)
   })
