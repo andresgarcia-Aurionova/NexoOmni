@@ -5,7 +5,7 @@ import { isSubscriptionAccessActive } from '@/lib/account/subscription-access'
 export async function getNexodeskAccess() {
   const context = await getCurrentAccount()
   const [profile, subscription, access] = await Promise.all([
-    context.supabase.from('profiles').select('is_active').eq('user_id', context.userId).eq('account_id', context.accountId).maybeSingle(),
+    context.supabase.from('profiles').select('is_active, full_name').eq('user_id', context.userId).eq('account_id', context.accountId).maybeSingle(),
     context.supabase.from('account_subscriptions').select('status, ends_at, grace_days').eq('account_id', context.accountId).maybeSingle(),
     context.supabase.from('account_nexodesk_access').select('enabled').eq('account_id', context.accountId).maybeSingle(),
   ])
@@ -14,7 +14,8 @@ export async function getNexodeskAccess() {
   if (access.error) throw access.error
   const enabled = profile.data?.is_active === true &&
     isSubscriptionAccessActive(subscription.data) && access.data?.enabled === true
-  return { ...context, enabled }
+  const name = typeof profile.data?.full_name === 'string' ? profile.data.full_name : null
+  return { ...context, enabled, name }
 }
 
 export async function requireNexodeskAccess() {

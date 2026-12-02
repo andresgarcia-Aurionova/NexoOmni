@@ -32,6 +32,26 @@ export function retryDelayMs(attemptCount: number): number {
   return Math.min(15 * 60_000, 60_000 * 2 ** Math.max(0, attemptCount - 1))
 }
 
+const JOB_COLUMNS = 'id, account_id, endpoint_id, delivery_id, event_type, payload, attempt_count'
+
+/**
+ * Delivers specific just-queued jobs now (used for NexoDesk). Claims each job
+ * the same way the periodic worker does, so a job is never sent twice.
+ */
+export async function deliverWebhookJobsNow(db: SupabaseClient, ids: string[]): Promise<void> {
+  for (const id of ids.slice(0, 10)) {
+    const { data: claimed, error } = await db
+      .from('webhook_delivery_jobs')
+      .update({ status: 'processing', last_attempt_at: new Date().toISOString() })
+      .eq('id', id)
+      .eq('status', 'queued')
+      .select(JOB_COLUMNS)
+      .maybeSingle()
+    if (error || !claimed) continue
+    await deliverJob(db, claimed as Job)
+  }
+}
+
 export async function processWebhookDeliveryJobs(db: SupabaseClient): Promise<{
   delivered: number
   retried: number

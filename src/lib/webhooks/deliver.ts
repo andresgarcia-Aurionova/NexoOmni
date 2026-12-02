@@ -28,6 +28,21 @@ export const MAX_CONSECUTIVE_FAILURES = 15;
 interface EndpointRow {
   id: string;
   account_id: string;
+  integration_type?: string | null;
+}
+
+/**
+ * NexoDesk shows customer messages live, so its jobs are delivered right after
+ * being queued instead of waiting for the periodic worker. The job row stays
+ * the source of truth: if this attempt fails or the process dies, the worker
+ * retries it as usual. Runs detached so the caller never waits on the network.
+ */
+function deliverSoon(db: SupabaseClient, ids: string[]) {
+  setTimeout(() => {
+    import('@/lib/webhooks/delivery-worker')
+      .then(({ deliverWebhookJobsNow }) => deliverWebhookJobsNow(db, ids))
+      .catch((err) => console.error('[webhooks] immediate delivery failed:', err instanceof Error ? err.message : err));
+  }, 0);
 }
 
 /**
@@ -43,7 +58,7 @@ export async function dispatchWebhookEvent(
   try {
     const { data: rows, error } = await db
       .from('webhook_endpoints')
-      .select('id, account_id')
+      .select('id, account_id, integration_type')
       .eq('account_id', accountId)
       .eq('is_active', true)
       .contains('events', [event]);
@@ -51,7 +66,9 @@ export async function dispatchWebhookEvent(
     if (error || !rows || rows.length === 0) return;
 
     const occurredAt = new Date().toISOString()
-    const jobs = (rows as EndpointRow[]).map((row) => {
+    const endpoints = rows as EndpointRow[]
+    const live = new Set(endpoints.filter((row) => row.integration_type === 'nexodesk').map((row) => row.id))
+    const jobs = endpoints.map((row) => {
       const deliveryId = randomUUID()
       return {
         account_id: accountId,
@@ -61,8 +78,18 @@ export async function dispatchWebhookEvent(
         payload: JSON.stringify({ id: deliveryId, event, occurred_at: occurredAt, account_id: accountId, data }),
       }
     })
-    const { error: queueError } = await db.from('webhook_delivery_jobs').insert(jobs)
-    if (queueError) console.error('[webhooks] could not queue deliveries:', queueError)
+    if (live.size === 0) {
+      const { error: queueError } = await db.from('webhook_delivery_jobs').insert(jobs)
+      if (queueError) console.error('[webhooks] could not queue deliveries:', queueError)
+      return
+    }
+    const { data: queued, error: queueError } = await db.from('webhook_delivery_jobs').insert(jobs).select('id, endpoint_id')
+    if (queueError) {
+      console.error('[webhooks] could not queue deliveries:', queueError)
+      return
+    }
+    const now = ((queued ?? []) as { id: string; endpoint_id: string }[]).filter((job) => live.has(job.endpoint_id)).map((job) => job.id)
+    if (now.length > 0) deliverSoon(db, now)
   } catch (err) {
     // Never let a delivery problem bubble into the webhook response.
     console.error('[webhooks] dispatch failed:', err);

@@ -390,7 +390,7 @@ async function handleStatusUpdate(status: {
   //    the owning account for delivery.
   const { data: msgRow } = await supabaseAdmin()
     .from('messages')
-    .select('conversation_id, conversations(account_id)')
+    .select('id, conversation_id, conversations(account_id)')
     .eq('message_id', status.id)
     .limit(1)
     .maybeSingle()
@@ -404,6 +404,7 @@ async function handleStatusUpdate(status: {
         accountId,
         'message.status_updated',
         {
+          message_id: msgRow.id,
           whatsapp_message_id: status.id,
           conversation_id: msgRow.conversation_id,
           status: status.status,

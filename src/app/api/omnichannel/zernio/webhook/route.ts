@@ -629,6 +629,17 @@ async function promoteOutboundWatermark(
  * not skip the other.
  * https://docs.zernio.com/webhooks/inbox
  */
+async function dispatchMessageStatus(db: ReturnType<typeof admin>, messageId: string, conversationId: string, status: string) {
+  const { data: conversation } = await db.from('conversations').select('account_id').eq('id', conversationId).maybeSingle()
+  const accountId = conversation?.account_id as string | undefined
+  if (!accountId) return
+  await dispatchWebhookEvent(db, accountId, 'message.status_updated', {
+    message_id: messageId,
+    conversation_id: conversationId,
+    status,
+  })
+}
+
 async function handleOutboundStatusEvent(
   db: ReturnType<typeof admin>,
   eventType: 'message.delivered' | 'message.read' | 'message.failed',
@@ -685,6 +696,7 @@ async function handleOutboundStatusEvent(
     // — the failure reason is only ever surfaced on the broadcast mirror.
     const { error: messageUpdateError } = await db.from('messages').update({ status }).eq('id', matchedMessage.id)
     if (messageUpdateError) console.error('[zernio] could not update message status:', messageUpdateError.message)
+    else await dispatchMessageStatus(db, matchedMessage.id as string, matchedMessage.conversation_id as string, status)
   }
   if (!messageFetchError && watermarkStatus) {
     await promoteOutboundWatermark(db, watermarkStatus, context, matchedMessage

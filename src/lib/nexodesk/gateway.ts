@@ -19,11 +19,14 @@ export function nexodeskGatewayConfig() {
 }
 
 export function signNexodeskRequest(
-  context: Pick<AccountContext, 'accountId' | 'userId' | 'role'>,
+  context: Pick<AccountContext, 'accountId' | 'userId' | 'role'> & { name?: string | null },
   method: string, target: string, body: Buffer, key: Buffer,
 ) {
+  // NexoDesk shows this name as the agent handling tickets; it rejects names over 120 characters.
+  const name = context.name?.trim().slice(0, 120)
   const payload = {
     v: 1, accountId: context.accountId, userId: context.userId, role: context.role,
+    ...(name ? { name } : {}),
     requestId: randomUUID(), issuedAt: Math.floor(Date.now() / 1000),
     method, target, bodyHash: createHash('sha256').update(body).digest('hex'),
   }
@@ -37,7 +40,7 @@ export function signNexodeskRequest(
 export function isNexodeskTarget(path: string) {
   return path === '/desk' || path === '/desk/' || path === '/desk/favicon.svg' ||
     /^\/desk\/assets\/[a-zA-Z0-9_-]+\.(js|css)$/.test(path) ||
-    /^\/desk\/api\/(?:session|tasks|settings|reports|tickets(?:\/[1-9]\d*(?:\/(?:events|notes|messages|reply|suggestions|tasks(?:\/[1-9]\d*)?))?)?)$/.test(path) ||
+    /^\/desk\/api\/(?:session|tasks|settings|reports|agents|tickets(?:\/[1-9]\d*(?:\/(?:events|notes|messages|reply|merge|suggestions|tasks(?:\/[1-9]\d*)?))?)?)$/.test(path) ||
     /^\/desk\/api\/inbox(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:messages|ticket|resolve|reply))?$/.test(path) ||
     /^\/desk\/api\/kb(?:\/[1-9]\d*(?:\/use)?)?$/.test(path)
 }

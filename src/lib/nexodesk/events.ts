@@ -3,8 +3,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { encrypt } from '@/lib/whatsapp/encryption'
 import { nexodeskGatewayConfig } from '@/lib/nexodesk/gateway'
 
-/** Events NexoDesk needs to create tickets and keep threads complete. */
-export const NEXODESK_EVENTS = ['message.received', 'message.sent'] as const
+/** Events NexoDesk needs to create tickets, keep threads complete and show delivery/read receipts. */
+export const NEXODESK_EVENTS = ['message.received', 'message.sent', 'message.status_updated'] as const
 export const NEXODESK_EVENTS_PATH = '/desk/integrations/nexoomni/events'
 
 /** Per-account signing secret; NexoDesk derives the same value from the shared gateway key. */

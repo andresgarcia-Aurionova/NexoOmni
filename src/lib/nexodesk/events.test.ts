@@ -52,7 +52,7 @@ describe('ensureNexodeskEndpoint', () => {
     expect(calls).toEqual([{ op: 'insert', values: expect.objectContaining({
       account_id: accountId, integration_type: 'nexodesk', is_active: true, failure_count: 0,
       url: 'https://desk-private.example.invalid/desk/integrations/nexoomni/events',
-      events: ['message.received', 'message.sent'], secret: `enc:${nexodeskSecret}`,
+      events: ['message.received', 'message.sent', 'message.status_updated'], secret: `enc:${nexodeskSecret}`,
     }) }])
   })
   it('re-enables an existing endpoint and clears its failure streak', async () => {

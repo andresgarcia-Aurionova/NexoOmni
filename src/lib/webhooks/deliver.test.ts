@@ -19,17 +19,28 @@ interface Row {
   id: string;
   url: string;
   secret: string;
+  integration_type?: string;
 }
 interface Calls {
   queued: Record<string, unknown>[];
+  claimed: string[];
 }
 
 function makeDb(rows: Row[], calls: Calls) {
   const from = (table: string) => {
     let payload: Record<string, unknown>[] = [];
+    let updating = false;
     const b: Record<string, unknown> = {
       select: () => b,
-      eq: () => b,
+      update: () => {
+        updating = true;
+        return b;
+      },
+      eq: (column: string, value: string) => {
+        if (updating && column === 'id') calls.claimed.push(value);
+        return b;
+      },
+      maybeSingle: async () => ({ data: null, error: null }),
       contains: () => b,
       insert: (rowsToInsert: Record<string, unknown>[]) => {
         payload = rowsToInsert;
@@ -38,7 +49,7 @@ function makeDb(rows: Row[], calls: Calls) {
       then: (resolve: (v: unknown) => unknown) => {
         if (table === 'webhook_delivery_jobs') {
           calls.queued.push(...payload);
-          return resolve({ error: null });
+          return resolve({ data: payload.map((job, i) => ({ id: `job-${i}`, endpoint_id: job.endpoint_id })), error: null });
         }
         return resolve({ data: rows, error: null });
       },
@@ -48,7 +59,7 @@ function makeDb(rows: Row[], calls: Calls) {
   return { from } as unknown as SupabaseClient;
 }
 
-const emptyCalls = (): Calls => ({ queued: [] });
+const emptyCalls = (): Calls => ({ queued: [], claimed: [] });
 
 beforeEach(() => {
   vi.mocked(isDeliverableUrl).mockResolvedValue(true);
@@ -114,6 +125,23 @@ describe('dispatchWebhookEvent', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(isDeliverableUrl).not.toHaveBeenCalled();
     expect(calls.queued).toHaveLength(1);
+  });
+
+  it('delivers NexoDesk jobs right away and leaves other endpoints to the worker', async () => {
+    const calls = emptyCalls();
+
+    await dispatchWebhookEvent(
+      makeDb([
+        { id: 'desk', url: 'https://desk.test/hook', secret: 's1', integration_type: 'nexodesk' },
+        { id: 'n8n', url: 'https://n8n.test/hook', secret: 's2', integration_type: 'n8n' },
+      ], calls),
+      'acct-1',
+      'message.received',
+      {}
+    );
+
+    expect(calls.queued).toHaveLength(2);
+    await vi.waitFor(() => expect(calls.claimed).toEqual(['job-0']));
   });
 
   it('does nothing when no endpoints are subscribed', async () => {

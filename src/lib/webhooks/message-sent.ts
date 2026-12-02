@@ -31,6 +31,7 @@ export async function dispatchAgentMessageSent(db: SupabaseClient, accountId: st
     content_type: message.contentType ?? 'text',
     text: message.text,
     sender_type: 'agent',
+    sender_id: message.senderId,
     sender_name: senderName,
   })
 }

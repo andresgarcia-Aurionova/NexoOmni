@@ -143,7 +143,7 @@ if (canRunFlowsCron) {
 
 if (canRunWebhookDeliveryWorker) {
   initialWebhookDeliveryTimer = setTimeout(runWebhookDeliveryWorker, 20_000);
-  webhookDeliveryTimer = setInterval(runWebhookDeliveryWorker, 60_000);
+  webhookDeliveryTimer = setInterval(runWebhookDeliveryWorker, 15_000);
 } else {
   console.info('[webhook delivery worker] disabled: APP_URL or WEBHOOK_DELIVERY_WORKER_SECRET is missing.');
 }
