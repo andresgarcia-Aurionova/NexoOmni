@@ -4,6 +4,8 @@ import { createClient as createAdminClient } from '@supabase/supabase-js'
 import { toErrorResponse } from '@/lib/auth/account'
 import { PLAN_CODES } from '@/lib/account/entitlements'
 import { requirePlatformOperator } from '@/lib/platform/operator'
+import { executeDestructiveAction } from '@/lib/platform/destructive-action'
+import { withIdentityOperation } from '@/lib/platform/identity-operation'
 import { checkRateLimit, RATE_LIMITS, rateLimitResponse } from '@/lib/rate-limit'
 
 const MAX_ACCOUNT_NAME = 80
@@ -58,12 +60,19 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ac
     if (ownerEmail !== undefined && !EMAIL_RE.test(ownerEmail)) return NextResponse.json({ error: 'Indica un correo válido para el propietario.' }, { status: 400 })
 
     const admin = adminClient()
+    const updateAccount = async (markMutationStarted?: () => void) => {
     const { data: account, error: accountLookupError } = await admin.from('accounts').select('owner_user_id').eq('id', accountId).maybeSingle()
     if (accountLookupError) throw accountLookupError
     if (!account) return NextResponse.json({ error: 'La cuenta no existe.' }, { status: 404 })
     const { data: ownerProfile, error: ownerProfileError } = await admin.from('profiles').select('full_name, email').eq('account_id', accountId).eq('user_id', account.owner_user_id).maybeSingle()
     if (ownerProfileError) throw ownerProfileError
+    const { data: current, error: currentError } = await admin.from('account_subscriptions').select('plan_code, seat_limit, status, ends_at, grace_days, contract_reference, invoice_reference, internal_notes').eq('account_id', accountId).maybeSingle()
+    if (currentError) throw currentError
+    const { count, error: countError } = await admin.from('profiles').select('*', { count: 'exact', head: true }).eq('account_id', accountId)
+    if (countError) throw countError
+    if ((count ?? 0) > seatLimit) return NextResponse.json({ error: `No puedes bajar el límite a ${seatLimit}: la cuenta ya tiene ${count} usuario(s).` }, { status: 400 })
     if (ownerName !== undefined || ownerEmail !== undefined) {
+      markMutationStarted?.()
       const currentEmail = ownerProfile?.email?.trim().toLowerCase() ?? ''
       if (ownerEmail !== undefined && ownerEmail !== currentEmail) {
         const { error: authUpdateError } = await admin.auth.admin.updateUserById(account.owner_user_id, { email: ownerEmail, email_confirm: false })
@@ -76,11 +85,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ac
       }).eq('account_id', accountId).eq('user_id', account.owner_user_id)
       if (ownerUpdateError) throw ownerUpdateError
     }
-    const { data: current } = await admin.from('account_subscriptions').select('plan_code, seat_limit, status, ends_at, grace_days, contract_reference, invoice_reference, internal_notes').eq('account_id', accountId).maybeSingle()
-    const { count, error: countError } = await admin.from('profiles').select('*', { count: 'exact', head: true }).eq('account_id', accountId)
-    if (countError) throw countError
-    if ((count ?? 0) > seatLimit) return NextResponse.json({ error: `No puedes bajar el límite a ${seatLimit}: la cuenta ya tiene ${count} usuario(s).` }, { status: 400 })
-
     const { error: accountError } = await admin.from('accounts').update({ name }).eq('id', accountId)
     if (accountError) throw accountError
     const { error: subscriptionError } = await admin.from('account_subscriptions').update({ plan_code: planCode, seat_limit: seatLimit, status, ends_at: endsAt, grace_days: body?.grace_days === undefined ? current?.grace_days ?? 0 : graceDays, contract_reference: body?.contract_reference === undefined ? current?.contract_reference ?? null : contractReference || null, invoice_reference: body?.invoice_reference === undefined ? current?.invoice_reference ?? null : invoiceReference || null, internal_notes: body?.internal_notes === undefined ? current?.internal_notes ?? null : internalNotes || null }).eq('account_id', accountId)
@@ -88,12 +92,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ac
     const { error: auditError } = await admin.from('platform_commercial_audit').insert({ account_id: accountId, account_name: name, actor_user_id: operator.user.id, action: ownerName !== undefined || ownerEmail !== undefined ? 'owner_profile_updated' : status !== current?.status ? `service_${status}` : 'commercial_record_updated', details: { before: { subscription: current, owner: ownerProfile }, after: { plan_code: planCode, seat_limit: seatLimit, status, ends_at: endsAt, grace_days: graceDays, contract_reference: contractReference || null, invoice_reference: invoiceReference || null, internal_notes: internalNotes || null, owner_name: ownerName ?? ownerProfile?.full_name ?? null, owner_email: ownerEmail ?? ownerProfile?.email ?? null } } })
     if (auditError) throw auditError
     return NextResponse.json({ message: 'Plan y límite de usuarios actualizados.' })
+    }
+    return ownerName !== undefined || ownerEmail !== undefined
+      ? await withIdentityOperation(admin, accountId, operator.user.id, 'owner_update', updateAccount)
+      : await updateAccount()
   } catch (error) {
     return toErrorResponse(error)
   }
 }
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ accountId: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ accountId: string }> }) {
   try {
     const operator = await requirePlatformOperator()
     const limit = checkRateLimit(`platform:account-delete:${operator.user.id}`, RATE_LIMITS.adminAction)
@@ -114,20 +122,18 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
 
     // Account deletion cascades tenant data and the owner profile. Only then can
     // Auth remove the owner: accounts.owner_user_id uses ON DELETE RESTRICT.
-    const { error: deleteAccountError } = await admin.from('accounts').delete().eq('id', accountId)
-    if (deleteAccountError) throw deleteAccountError
-    const { error: auditError } = await admin.from('platform_commercial_audit').insert({
-      account_id: null,
-      account_name: account.name,
-      actor_user_id: operator.user.id,
-      action: 'account_deleted',
-      details: { deleted_account_id: accountId, owner_user_id: account.owner_user_id },
+    const result = await executeDestructiveAction(admin, {
+      accountId,
+      operatorUserId: operator.user.id,
+      operatorEmail: operator.user.email,
+      action: 'delete_account',
+      requestId: new URL(request.url).searchParams.get('approval'),
     })
-    if (auditError) throw auditError
+    if (result.owner_user_id !== account.owner_user_id) throw new Error('Deleted account owner did not match lookup')
     const { error: deleteUserError } = await admin.auth.admin.deleteUser(account.owner_user_id)
     if (deleteUserError) {
       console.error('[DELETE /api/platform/accounts/[accountId]] auth cleanup failed:', deleteUserError)
-      return NextResponse.json({ error: 'La cuenta fue eliminada, pero no se pudo borrar el usuario de Auth. Revísalo en Supabase Auth antes de reutilizar el correo.' }, { status: 500 })
+      return NextResponse.json({ error: 'La cuenta fue eliminada, pero no se pudo borrar el usuario de Auth. Revísalo en Supabase Auth antes de reutilizar el correo.', code: 'AUTH_CLEANUP_FAILED' }, { status: 500 })
     }
     return NextResponse.json({ message: 'Cuenta de prueba y acceso del propietario eliminados.' })
   } catch (error) {

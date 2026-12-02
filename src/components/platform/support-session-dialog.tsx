@@ -3,11 +3,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import { LifeBuoy, LoaderCircle, ShieldAlert, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
+import { useTranslations } from 'next-intl'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { createSupportViewGuard } from '@/lib/platform/support-view-guard'
+import { SupportWorkflowPanel } from './support-workflow-panel'
 
 type SupportSession = { id: string; reason: string; expires_at: string; created_at: string }
 
@@ -50,40 +53,77 @@ export function SupportSessionDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const t = useTranslations('SupportWorkflow')
   const [session, setSession] = useState<SupportSession | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
   const [reason, setReason] = useState('')
   const [minutes, setMinutes] = useState(60)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [viewGuard] = useState(createSupportViewGuard)
 
-  const loadOverview = useCallback(async () => {
+  const loadOverview = useCallback(async (active: SupportSession, token: number) => {
     setLoading(true)
     try {
       const res = await fetch(`/api/platform/accounts/${accountId}/support/overview`, { cache: 'no-store' })
       const body = await res.json().catch(() => ({}))
+      if (!viewGuard.isCurrent(token, active.expires_at)) return
       if (!res.ok) {
         setOverview(null)
+        if (res.status === 403) setSession(null)
+        toast.error(res.status === 403 ? t('authorizationRequired') : t('error'))
         return
       }
       setOverview(body as Overview)
+    } catch (error) {
+      if (!viewGuard.isCurrent(token, active.expires_at)) return
+      console.error('[SupportSessionDialog] overview load failed:', error)
+      setOverview(null)
+      toast.error(t('error'))
     } finally {
-      setLoading(false)
+      if (viewGuard.isCurrent(token)) setLoading(false)
     }
-  }, [accountId])
+  }, [accountId, t, viewGuard])
 
   useEffect(() => {
     if (!open) return
+    const token = viewGuard.begin()
     void (async () => {
-      const res = await fetch(`/api/platform/accounts/${accountId}/support`, { cache: 'no-store' })
-      const body = await res.json().catch(() => ({}))
-      const active = (body?.session ?? null) as SupportSession | null
-      setSession(active)
-      if (active) await loadOverview()
+      try {
+        const res = await fetch(`/api/platform/accounts/${accountId}/support`, { cache: 'no-store' })
+        if (!res.ok) throw new Error(`Support session load failed: ${res.status}`)
+        const body = await res.json()
+        if (!viewGuard.isCurrent(token)) return
+        const active = (body?.session ?? null) as SupportSession | null
+        if (active && !viewGuard.isCurrent(token, active.expires_at)) return
+        setSession(active)
+        if (active) await loadOverview(active, token)
+      } catch (error) {
+        if (!viewGuard.isCurrent(token)) return
+        console.error('[SupportSessionDialog] session load failed:', error)
+        setSession(null)
+        setOverview(null)
+        toast.error(t('error'))
+      }
     })()
-  }, [open, accountId, loadOverview])
+    return () => viewGuard.invalidate()
+  }, [open, accountId, loadOverview, t, viewGuard])
+
+  useEffect(() => {
+    if (!session) return
+    const delay = Math.max(0, new Date(session.expires_at).getTime() - Date.now())
+    const timeout = setTimeout(() => {
+      viewGuard.invalidate()
+      setBusy(false)
+      setLoading(false)
+      setSession(null)
+      setOverview(null)
+    }, Math.min(delay, 2_147_483_647))
+    return () => clearTimeout(timeout)
+  }, [session, viewGuard])
 
   async function start() {
+    const token = viewGuard.begin()
     setBusy(true)
     try {
       const res = await fetch(`/api/platform/accounts/${accountId}/support`, {
@@ -92,32 +132,50 @@ export function SupportSessionDialog({
         body: JSON.stringify({ reason, minutes }),
       })
       const body = await res.json().catch(() => ({}))
+      if (!viewGuard.isCurrent(token)) return
       if (!res.ok) {
-        toast.error(body?.error ?? 'No se pudo iniciar la sesión de soporte.')
+        toast.error(body?.error === 'SUPPORT_AUTHORIZATION_REQUIRED' ? t('authorizationRequired') : t('error'))
         return
       }
-      setSession(body.session)
+      const active = body.session as SupportSession
+      if (!active || !viewGuard.isCurrent(token, active.expires_at)) {
+        toast.error(t('authorizationRequired'))
+        return
+      }
+      setSession(active)
       setReason('')
-      await loadOverview()
+      await loadOverview(active, token)
+    } catch (error) {
+      if (!viewGuard.isCurrent(token)) return
+      console.error('[SupportSessionDialog] session start failed:', error)
+      toast.error(t('error'))
     } finally {
-      setBusy(false)
+      if (viewGuard.isCurrent(token)) setBusy(false)
     }
   }
 
   async function end() {
+    const token = viewGuard.begin()
+    setLoading(false)
     setBusy(true)
     try {
-      await fetch(`/api/platform/accounts/${accountId}/support`, { method: 'DELETE' })
+      const response = await fetch(`/api/platform/accounts/${accountId}/support`, { method: 'DELETE' })
+      if (!response.ok) throw new Error(`Support session close failed: ${response.status}`)
+      if (!viewGuard.isCurrent(token)) return
       setSession(null)
       setOverview(null)
+    } catch (error) {
+      if (!viewGuard.isCurrent(token)) return
+      console.error('[SupportSessionDialog] session close failed:', error)
+      toast.error(t('error'))
     } finally {
-      setBusy(false)
+      if (viewGuard.isCurrent(token)) setBusy(false)
     }
   }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <LifeBuoy className="size-4" />
@@ -127,6 +185,7 @@ export function SupportSessionDialog({
             El acceso queda registrado en la auditoría de la cuenta y caduca solo.
           </DialogDescription>
         </DialogHeader>
+        <SupportWorkflowPanel accountId={accountId} onChanged={() => { viewGuard.invalidate(); setBusy(false); setLoading(false); setSession(null); setOverview(null) }} />
 
         {!session ? (
           <div className="space-y-3">

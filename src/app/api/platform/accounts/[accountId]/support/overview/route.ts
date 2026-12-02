@@ -22,7 +22,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ acc
     const { accountId } = await params
     const db = supportAdminClient()
 
-    const session = await requireSupportSession(db, accountId, operator.user.email)
+    const session = await requireSupportSession(db, accountId, operator.user.id)
 
     const since = new Date(Date.now() - RECENT_DAYS * 86_400_000).toISOString()
     const [
@@ -69,6 +69,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ acc
       db.from('whatsapp_config').select('phone_number_id, status, connected_at').eq('account_id', accountId).maybeSingle(),
     ])
 
+    for (const result of [
+      account, contacts, openConversations, recentConversations, connectors, queues,
+      aiConfig, automations, flows, failedReceipts, whatsappConfig,
+    ]) {
+      if (result.error) throw result.error
+    }
     if (!account.data) return NextResponse.json({ error: 'La cuenta no existe.' }, { status: 404 })
 
     const byChannel: Record<string, number> = {}
@@ -77,6 +83,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ acc
       byChannel[channel] = (byChannel[channel] ?? 0) + 1
     }
 
+    const currentSession = await requireSupportSession(db, accountId, operator.user.id)
+    if (currentSession.id !== session.id) {
+      return NextResponse.json({ error: 'SUPPORT_SESSION_CHANGED' }, { status: 403 })
+    }
     await logSupportAudit(db, {
       accountId,
       accountName: account.data.name as string,
@@ -107,7 +117,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ acc
       automations: automations.data ?? [],
       flows: flows.data ?? [],
       recent_errors: failedReceipts.data ?? [],
-    })
+    }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (error) {
     return toErrorResponse(error)
   }

@@ -79,12 +79,14 @@ al día.
 
 | Funcionalidad | Manual | Estado |
 |---|---|---|
+| NexoDesk bajo el mismo dominio, habilitacion por cliente | [integraciones/nexodesk.md](./integraciones/nexodesk.md) | Experimental; no desplegado |
 | Conectar WhatsApp (nativo o guiado) | [primeros-pasos/conexion-whatsapp.md](./primeros-pasos/conexion-whatsapp.md) | ✅ |
 | Créditos de IA y recargas manuales (operador de plataforma) | [primeros-pasos/administrar-creditos-ia.md](./primeros-pasos/administrar-creditos-ia.md) | ✅ |
 | Saldo, recargas, movimientos y alertas de créditos de IA (cliente) | [primeros-pasos/consultar-creditos-ia.md](./primeros-pasos/consultar-creditos-ia.md) | ✅ |
 | Llaves de IA por cliente (operador de plataforma) | [primeros-pasos/administrar-llaves-ia.md](./primeros-pasos/administrar-llaves-ia.md) | ✅ |
 | Conectar Facebook / Instagram | [primeros-pasos/conexion-facebook-instagram.md](./primeros-pasos/conexion-facebook-instagram.md) | ✅ |
 | Miembros del equipo y roles (owner/admin/supervisor/agent/viewer) | [primeros-pasos/invitar-miembros.md](./primeros-pasos/invitar-miembros.md) | ✅ |
+| Autorizar el resumen de soporte | [primeros-pasos/autorizar-soporte.md](./primeros-pasos/autorizar-soporte.md) | ✅ |
 | Bandeja de entrada compartida (WhatsApp/FB/IG/Chat web) | [inbox/bandeja-compartida.md](./inbox/bandeja-compartida.md) | ✅ |
 | Plantillas de mensaje y botones | [inbox/plantillas-y-botones.md](./inbox/plantillas-y-botones.md) | ✅ |
 | Notas internas del equipo (por conversación) | [inbox/notas-internas.md](./inbox/notas-internas.md) | ✅ |
@@ -102,6 +104,7 @@ al día.
 | NexPhone (softphone) | [telefonia/nexphone-softphone.md](./telefonia/nexphone-softphone.md) | ✅ |
 | Extensiones de NexPhone por agente | [telefonia/extensiones-por-agente.md](./telefonia/extensiones-por-agente.md) | ✅ |
 | Contexto al transferir desde el recepcionista de IA | [telefonia/contexto-y-transferencias-ia.md](./telefonia/contexto-y-transferencias-ia.md) | ✅ |
+| Recepcionista virtual por voz con Yeastar y ElevenLabs | [telefonia/recepcionista-virtual.md](./telefonia/recepcionista-virtual.md) | ✅ |
 | Supervisión en vivo (agentes, llamadas, intervenciones) | [supervision-y-reportes/supervision-en-vivo.md](./supervision-y-reportes/supervision-en-vivo.md) | ✅ |
 | Reportes ejecutivos + reportes programados | [supervision-y-reportes/reportes-ejecutivos.md](./supervision-y-reportes/reportes-ejecutivos.md) | ✅ |
 | Transcripción y análisis de llamadas | [supervision-y-reportes/transcripcion-de-llamadas.md](./supervision-y-reportes/transcripcion-de-llamadas.md) | ✅ |

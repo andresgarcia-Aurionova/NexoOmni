@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Building2, CirclePause, CirclePlay, Eraser, LifeBuoy, LoaderCircle, Pencil, Send, ShieldCheck, Trash2, UserCog, UserPlus, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
+import { useTranslations } from 'next-intl'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -14,6 +15,7 @@ import { AiCreditsPanel } from '@/components/platform/ai-credits-panel'
 import { BillingRatesPanel } from '@/components/platform/billing-rates-panel'
 import { AiProviderCredentialsPanel } from '@/components/platform/ai-provider-credentials-panel'
 import { StripeSettingsPanel } from '@/components/platform/stripe-settings-panel'
+import { NexodeskAccessPanel } from '@/components/platform/nexodesk-access-panel'
 
 type PlanCode = 'basic' | 'ai' | 'yeastar_voice' | 'whatsapp_voice'
 type PlatformAccount = {
@@ -62,6 +64,18 @@ function displayStatus(subscription: PlatformAccount['subscription']) {
 }
 
 export default function PlatformPage() {
+  const identityT = useTranslations('PlatformIdentityGuard')
+  const identityError = (body: { code?: string; error?: string }, fallback: string) => {
+    if (body.code === 'IDENTITY_SETUP_REQUIRED') return identityT('setupRequired')
+    if (body.code === 'IDENTITY_REVIEW_REQUIRED') return identityT('reviewRequired')
+    if (body.code === 'IDENTITY_OPERATION_PENDING') return identityT('operationPending')
+    if (body.code === 'IDENTITY_EMAIL_MISMATCH') return identityT('emailMismatch')
+    if (body.code === 'PLATFORM_OWNER_EMAIL_EXISTS') return identityT('ownerEmailExists')
+    if (body.code === 'PLATFORM_MEMBER_EMAIL_EXISTS') return identityT('memberEmailExists')
+    if (body.code === 'PLATFORM_ACCOUNT_REVIEW_REQUIRED') return identityT('accountReviewRequired')
+    if (body.error === 'IDENTITY_OPERATION_PENDING') return identityT('deletePending')
+    return body.error ?? fallback
+  }
   const [accounts, setAccounts] = useState<PlatformAccount[]>([])
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
@@ -119,7 +133,7 @@ export default function PlatformPage() {
         body: JSON.stringify({ ...form, seat_limit: Number(form.seat_limit), access_days: Number(form.access_days) }),
       })
       const json = await response.json()
-      if (!response.ok) throw new Error(json.error ?? 'No se pudo crear la cuenta.')
+      if (!response.ok) throw new Error(identityError(json, 'No se pudo crear la cuenta.'))
       toast.success(json.message ?? 'Cuenta creada correctamente.')
       setForm({ account_name: '', owner_name: '', owner_email: '', plan_code: 'ai', seat_limit: '1', access_days: '0' })
       await load(true)
@@ -146,10 +160,13 @@ export default function PlatformPage() {
     try {
       const response = await fetch(`/api/platform/accounts/${editing.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...editForm, seat_limit: Number(editForm.seat_limit), grace_days: Number(editForm.grace_days) }),
+        body: JSON.stringify({ ...editForm,
+          owner_name: editForm.owner_name.trim() !== (editing.owner?.full_name ?? '').trim() ? editForm.owner_name : undefined,
+          owner_email: editForm.owner_email.trim().toLowerCase() !== (editing.owner?.email ?? '').trim().toLowerCase() ? editForm.owner_email : undefined,
+          seat_limit: Number(editForm.seat_limit), grace_days: Number(editForm.grace_days) }),
       })
       const json = await response.json()
-      if (!response.ok) throw new Error(json.error ?? 'No se pudo actualizar la cuenta.')
+      if (!response.ok) throw new Error(identityError(json, 'No se pudo actualizar la cuenta.'))
       toast.success(json.message)
       setEditing(null)
       await load(true)
@@ -189,7 +206,7 @@ export default function PlatformPage() {
     try {
       const response = await fetch(`/api/platform/accounts/${account.id}/invite`, { method: 'POST' })
       const json = await response.json()
-      if (!response.ok) throw new Error(json.error ?? 'No se pudo reenviar la invitación.')
+      if (!response.ok) throw new Error(identityError(json, 'No se pudo reenviar la invitación.'))
       toast.success(json.message)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'No se pudo reenviar la invitación.')
@@ -204,7 +221,7 @@ export default function PlatformPage() {
     try {
       const response = await fetch(`/api/platform/accounts/${account.id}`, { method: 'DELETE' })
       const json = await response.json()
-      if (!response.ok) throw new Error(json.error ?? 'No se pudo eliminar la cuenta.')
+      if (!response.ok) throw new Error(identityError(json, 'No se pudo eliminar la cuenta.'))
       toast.success(json.message)
       await load(true)
     } catch (error) {
@@ -255,7 +272,7 @@ export default function PlatformPage() {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(memberForm),
       })
       const json = await response.json()
-      if (!response.ok) throw new Error(json.error ?? 'No se pudo crear el usuario.')
+      if (!response.ok) throw new Error(identityError(json, 'No se pudo crear el usuario.'))
       toast.success(json.message)
       setMemberForm({ full_name: '', email: '', role: 'agent' })
       await load(true)
@@ -273,7 +290,7 @@ export default function PlatformPage() {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes),
       })
       const json = await response.json()
-      if (!response.ok) throw new Error(json.error ?? 'No se pudo actualizar el usuario.')
+      if (!response.ok) throw new Error(identityError(json, 'No se pudo actualizar el usuario.'))
       toast.success(json.message)
       await load(true)
     } catch (error) {
@@ -288,7 +305,7 @@ export default function PlatformPage() {
     try {
       const response = await fetch(`/api/platform/accounts/${account.id}/members/${member.user_id}`, { method: 'POST' })
       const json = await response.json()
-      if (!response.ok) throw new Error(json.error ?? 'No se pudo reenviar la invitación.')
+      if (!response.ok) throw new Error(identityError(json, 'No se pudo reenviar la invitación.'))
       toast.success(json.message)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'No se pudo reenviar la invitación.')
@@ -379,6 +396,7 @@ export default function PlatformPage() {
 
       <AiProviderCredentialsPanel accounts={accounts.map(({ id, name }) => ({ id, name }))} />
       <BillingRatesPanel />
+      <NexodeskAccessPanel accounts={accounts.map(({ id, name }) => ({ id, name }))} />
       <StripeSettingsPanel />
       <AiCreditsPanel accounts={accounts.map(({ id, name }) => ({ id, name }))} />
 
@@ -391,6 +409,7 @@ export default function PlatformPage() {
 
       {supportAccount ? (
         <SupportSessionDialog
+          key={supportAccount.id}
           accountId={supportAccount.id}
           accountName={supportAccount.name}
           open

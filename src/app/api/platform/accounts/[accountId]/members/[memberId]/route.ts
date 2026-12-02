@@ -3,6 +3,8 @@ import { createClient as createAdminClient } from '@supabase/supabase-js'
 
 import { toErrorResponse } from '@/lib/auth/account'
 import { requirePlatformOperator } from '@/lib/platform/operator'
+import { withIdentityOperation } from '@/lib/platform/identity-operation'
+import { identityEmailsMatch } from '@/lib/platform/identity-email'
 import { checkRateLimit, RATE_LIMITS, rateLimitResponse } from '@/lib/rate-limit'
 
 const MEMBER_ROLES = ['admin', 'supervisor', 'agent', 'viewer'] as const
@@ -27,6 +29,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ ac
     if (!limit.success) return rateLimitResponse(limit)
     const { accountId, memberId } = await params
     const admin = adminClient()
+    return await withIdentityOperation(admin, accountId, operator.user.id, 'member_invite', async (markMutationStarted) => {
     const [{ data: member, error: memberError }, { data: authResult, error: authError }] = await Promise.all([
       admin.from('profiles').select('full_name, email').eq('account_id', accountId).eq('user_id', memberId).maybeSingle(),
       admin.auth.admin.getUserById(memberId),
@@ -34,12 +37,22 @@ export async function POST(_request: Request, { params }: { params: Promise<{ ac
     if (memberError || authError) throw memberError ?? authError
     if (!member || !authResult.user) return NextResponse.json({ error: 'El usuario ya no pertenece a esta cuenta.' }, { status: 404 })
     if (authResult.user.email_confirmed_at) return NextResponse.json({ error: 'Este usuario ya activó su acceso. Debe usar “Olvidé mi contraseña” si requiere recuperarlo.' }, { status: 409 })
-    const { error: inviteError } = await admin.auth.admin.inviteUserByEmail(member.email, {
+    if (!identityEmailsMatch(member.email, authResult.user.email)) {
+      console.error('[platform member invite] profile and Auth email mismatch:', accountId, memberId)
+      return NextResponse.json({ code: 'IDENTITY_EMAIL_MISMATCH' }, { status: 409 })
+    }
+    const redirectTo = `${appUrl()}/set-password`
+    markMutationStarted()
+    const { data: invitation, error: inviteError } = await admin.auth.admin.inviteUserByEmail(member.email, {
       data: { full_name: member.full_name ?? '', platform_provisioned: true },
-      redirectTo: `${appUrl()}/set-password`,
+      redirectTo,
     })
-    if (inviteError) return NextResponse.json({ error: inviteError.message }, { status: 400 })
+    if (inviteError || invitation?.user?.id !== memberId) {
+      console.error('[platform member invite] unexpected invitation result:', accountId, memberId, inviteError)
+      return NextResponse.json({ code: 'IDENTITY_REVIEW_REQUIRED' }, { status: 409 })
+    }
     return NextResponse.json({ message: 'Invitación reenviada. El enlace anterior deja de ser válido.' })
+    })
   } catch (error) {
     return toErrorResponse(error)
   }
@@ -58,6 +71,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ac
     if (role === undefined && isActive === undefined) return NextResponse.json({ error: 'No hay cambios para guardar.' }, { status: 400 })
 
     const admin = adminClient()
+    return await withIdentityOperation(admin, accountId, operator.user.id, 'member_update', async (markMutationStarted) => {
     const { data: member, error: memberError } = await admin.from('profiles').select('user_id, account_role').eq('account_id', accountId).eq('user_id', memberId).maybeSingle()
     if (memberError) throw memberError
     if (!member) return NextResponse.json({ error: 'El usuario ya no pertenece a esta cuenta.' }, { status: 404 })
@@ -66,9 +80,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ac
     const update: { account_role?: string; is_active?: boolean } = {}
     if (role !== undefined) update.account_role = role
     if (isActive !== undefined) update.is_active = isActive
+    markMutationStarted()
     const { error: updateError } = await admin.from('profiles').update(update).eq('account_id', accountId).eq('user_id', memberId)
     if (updateError) throw updateError
     return NextResponse.json({ message: isActive === false ? 'Usuario pausado: ya no puede ingresar ni consultar datos.' : 'Usuario actualizado.' })
+    })
   } catch (error) {
     return toErrorResponse(error)
   }

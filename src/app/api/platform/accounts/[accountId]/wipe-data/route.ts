@@ -3,6 +3,7 @@ import { createClient as createAdminClient } from '@supabase/supabase-js'
 
 import { toErrorResponse } from '@/lib/auth/account'
 import { requirePlatformOperator } from '@/lib/platform/operator'
+import { executeDestructiveAction } from '@/lib/platform/destructive-action'
 import { checkRateLimit, RATE_LIMITS, rateLimitResponse } from '@/lib/rate-limit'
 
 function adminClient() {
@@ -33,19 +34,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ acc
     if (accountError) throw accountError
     if (!account) return NextResponse.json({ error: 'La cuenta no existe.' }, { status: 404 })
 
-    const { data: summary, error: wipeError } = await admin.rpc('wipe_tenant_operational_data', { p_account_id: accountId })
-    if (wipeError) throw wipeError
-
-    const { error: auditError } = await admin.from('platform_commercial_audit').insert({
-      account_id: accountId,
-      account_name: account.name,
-      actor_user_id: operator.user.id,
-      action: 'tenant_data_wiped',
-      details: { summary },
+    const result = await executeDestructiveAction(admin, {
+      accountId,
+      operatorUserId: operator.user.id,
+      operatorEmail: operator.user.email,
+      action: 'wipe_data',
+      requestId: new URL(request.url).searchParams.get('approval'),
     })
-    if (auditError) throw auditError
-
-    return NextResponse.json({ message: 'Datos operativos de la cuenta eliminados.', summary })
+    return NextResponse.json({ message: 'Datos operativos de la cuenta eliminados.', summary: result.summary })
   } catch (error) {
     return toErrorResponse(error)
   }

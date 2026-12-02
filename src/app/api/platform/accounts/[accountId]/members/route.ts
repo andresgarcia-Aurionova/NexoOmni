@@ -3,6 +3,7 @@ import { createClient as createAdminClient } from '@supabase/supabase-js'
 
 import { toErrorResponse } from '@/lib/auth/account'
 import { requirePlatformOperator } from '@/lib/platform/operator'
+import { withIdentityOperation } from '@/lib/platform/identity-operation'
 import { checkRateLimit, RATE_LIMITS, rateLimitResponse } from '@/lib/rate-limit'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -37,6 +38,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ acc
     if (!(MEMBER_ROLES as readonly string[]).includes(role)) return NextResponse.json({ error: 'Selecciona un rol de equipo válido.' }, { status: 400 })
 
     const admin = adminClient()
+    return await withIdentityOperation(admin, accountId, operator.user.id, 'member_create', async (markMutationStarted, markMutationNotApplied) => {
     const [{ data: subscription, error: subscriptionError }, { count, error: countError }] = await Promise.all([
       admin.from('account_subscriptions').select('seat_limit, status, ends_at').eq('account_id', accountId).maybeSingle(),
       admin.from('profiles').select('*', { count: 'exact', head: true }).eq('account_id', accountId).eq('is_active', true),
@@ -48,14 +50,21 @@ export async function POST(request: Request, { params }: { params: Promise<{ acc
     }
     if ((count ?? 0) >= subscription.seat_limit) return NextResponse.json({ error: `Se alcanzó el límite contratado de ${subscription.seat_limit} usuario(s).` }, { status: 409 })
 
-    const { data: invitation, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email, {
-      data: { full_name: fullName, platform_provisioned: true },
-      redirectTo: `${appUrl()}/set-password`,
+    const redirectTo = `${appUrl()}/set-password`
+    markMutationStarted()
+    const { data: created, error: createError } = await admin.auth.admin.createUser({
+      email,
+      email_confirm: false,
+      user_metadata: { full_name: fullName, platform_provisioned: true },
     })
-    if (inviteError || !invitation.user) return NextResponse.json({ error: inviteError?.message ?? 'No se pudo enviar la invitación.' }, { status: 400 })
+    if (createError?.code === 'email_exists') {
+      markMutationNotApplied()
+      return NextResponse.json({ code: 'PLATFORM_MEMBER_EMAIL_EXISTS' }, { status: 409 })
+    }
+    if (createError || !created?.user) throw createError ?? new Error('Auth creation returned no user')
 
     const { error: profileError } = await admin.from('profiles').insert({
-      user_id: invitation.user.id,
+      user_id: created.user.id,
       full_name: fullName,
       email,
       account_id: accountId,
@@ -63,10 +72,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ acc
       is_active: true,
     })
     if (profileError) {
-      await admin.auth.admin.deleteUser(invitation.user.id)
+      console.error('[platform member create] profile failed; Auth user retained for review:', created.user.id, profileError)
       throw profileError
     }
+    const { data: invitation, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo })
+    if (inviteError || invitation?.user?.id !== created.user.id) {
+      console.error('[platform member create] invitation result uncertain:', created.user.id, inviteError)
+      throw inviteError ?? new Error('Invitation returned a different user')
+    }
     return NextResponse.json({ message: 'Usuario creado e invitado. Definirá su contraseña desde el correo.' }, { status: 201 })
+    })
   } catch (error) {
     return toErrorResponse(error)
   }

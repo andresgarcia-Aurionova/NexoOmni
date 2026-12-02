@@ -22,6 +22,7 @@ export interface SupportSession {
   reason: string
   expires_at: string
   created_at: string
+  support_request_id: string | null
 }
 
 export function supportAdminClient(): SupabaseClient {
@@ -45,26 +46,20 @@ export async function logSupportAudit(
     action: args.action,
     details: args.details ?? {},
   })
-  if (error) console.error('[platform support] could not write audit row:', error.message)
+  if (error) throw error
 }
 
 export async function getActiveSupportSession(
   db: SupabaseClient,
   accountId: string,
-  operatorEmail: string,
+  operatorUserId: string,
 ): Promise<SupportSession | null> {
-  const { data, error } = await db
-    .from('platform_support_sessions')
-    .select('id, account_id, operator_email, reason, expires_at, created_at')
-    .eq('account_id', accountId)
-    .eq('operator_email', operatorEmail.toLowerCase())
-    .is('revoked_at', null)
-    .gt('expires_at', new Date().toISOString())
-    .order('expires_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
+  const { data, error } = await db.rpc('get_authorized_platform_support_session', {
+    p_account_id: accountId,
+    p_operator_user_id: operatorUserId,
+  }).maybeSingle()
   if (error) throw error
-  return (data as SupportSession | null) ?? null
+  return data as SupportSession | null
 }
 
 export async function startSupportSession(
@@ -73,30 +68,31 @@ export async function startSupportSession(
 ): Promise<SupportSession> {
   const minutes = Math.min(MAX_SUPPORT_MINUTES, Math.max(5, Math.floor(args.minutes) || DEFAULT_SUPPORT_MINUTES))
   const { data, error } = await db
-    .from('platform_support_sessions')
-    .insert({
-      account_id: args.accountId,
-      operator_user_id: args.operatorUserId,
-      operator_email: args.operatorEmail.toLowerCase(),
-      reason: args.reason,
-      expires_at: new Date(Date.now() + minutes * 60_000).toISOString(),
+    .rpc('create_authorized_support_session', {
+      p_account_id: args.accountId,
+      p_operator_user_id: args.operatorUserId,
+      p_operator_email: args.operatorEmail,
+      p_reason: args.reason,
+      p_minutes: minutes,
     })
-    .select('id, account_id, operator_email, reason, expires_at, created_at')
     .single()
-  if (error) throw error
+  if (error) {
+    if (error.code === '42501') throw new ForbiddenError('SUPPORT_AUTHORIZATION_REQUIRED')
+    throw error
+  }
   return data as SupportSession
 }
 
 export async function endSupportSessions(
   db: SupabaseClient,
   accountId: string,
-  operatorEmail: string,
+  operatorUserId: string,
 ): Promise<number> {
   const { data, error } = await db
     .from('platform_support_sessions')
     .update({ revoked_at: new Date().toISOString() })
     .eq('account_id', accountId)
-    .eq('operator_email', operatorEmail.toLowerCase())
+    .eq('operator_user_id', operatorUserId)
     .is('revoked_at', null)
     .select('id')
   if (error) throw error
@@ -110,10 +106,9 @@ export async function endSupportSessions(
 export async function requireSupportSession(
   db: SupabaseClient,
   accountId: string,
-  operatorEmail: string | null | undefined,
+  operatorUserId: string,
 ): Promise<SupportSession> {
-  if (!operatorEmail) throw new ForbiddenError('No hay una sesión de soporte activa.')
-  const session = await getActiveSupportSession(db, accountId, operatorEmail)
+  const session = await getActiveSupportSession(db, accountId, operatorUserId)
   if (!session) {
     throw new ForbiddenError('Inicia una sesión de soporte para revisar esta cuenta.')
   }

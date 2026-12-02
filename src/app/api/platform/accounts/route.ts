@@ -149,62 +149,54 @@ export async function POST(request: Request) {
 
     const endsAt = accessDays > 0 ? new Date(Date.now() + accessDays * 86_400_000).toISOString() : null
 
+    const redirectTo = `${appUrl()}/set-password`
     const admin = adminClient()
-    const { data: invitation, error: invitationError } = await admin.auth.admin.inviteUserByEmail(ownerEmail, {
-      data: { full_name: ownerName, platform_provisioned: true },
-      redirectTo: `${appUrl()}/set-password`,
-    })
-    if (invitationError || !invitation.user) {
-      return NextResponse.json({ error: invitationError?.message ?? 'No se pudo enviar la invitación.' }, { status: 400 })
-    }
-
-    const ownerUserId = invitation.user.id
-    let accountId: string | null = null
+    let ownerUserId: string | undefined
     try {
-      const { data: account, error: accountError } = await admin
-        .from('accounts')
-        .insert({ name: accountName, owner_user_id: ownerUserId })
-        .select('id, name')
-        .single()
-      if (accountError || !account) throw accountError ?? new Error('Account insert did not return a row')
-      accountId = account.id
-
-      const { error: subscriptionError } = await admin.from('account_subscriptions').insert({
-        account_id: account.id,
-        plan_code: planCode,
-        seat_limit: seatLimit,
-        status: accessDays > 0 ? 'trial' : 'active',
-        ends_at: endsAt,
-      })
-      if (subscriptionError) throw subscriptionError
-
-      const { error: profileError } = await admin.from('profiles').insert({
-        user_id: ownerUserId,
-        full_name: ownerName,
+      const { data: created, error: createError } = await admin.auth.admin.createUser({
         email: ownerEmail,
-        account_id: account.id,
-        account_role: 'owner',
+        email_confirm: false,
+        user_metadata: { full_name: ownerName, platform_provisioned: true },
       })
-      if (profileError) throw profileError
+      if (createError?.code === 'email_exists') {
+        return NextResponse.json({ code: 'PLATFORM_OWNER_EMAIL_EXISTS' }, { status: 409 })
+      }
+      if (createError || !created?.user) throw createError ?? new Error('Auth creation returned no user')
+      ownerUserId = created.user.id
 
-      const { error: auditError } = await admin.from('platform_commercial_audit').insert({
-        account_id: account.id,
-        account_name: account.name,
-        actor_user_id: operator.user.id,
-        action: 'account_created',
-        details: { plan_code: planCode, seat_limit: seatLimit, access_days: accessDays, ends_at: endsAt },
+      const { data: provisioned, error: provisionError } = await admin.rpc('provision_platform_account', {
+        p_actor_user_id: operator.user.id,
+        p_owner_user_id: ownerUserId,
+        p_account_name: accountName,
+        p_owner_name: ownerName,
+        p_owner_email: ownerEmail,
+        p_plan_code: planCode,
+        p_seat_limit: seatLimit,
+        p_access_days: accessDays,
+        p_ends_at: endsAt,
       })
-      if (auditError) throw auditError
+      if (provisionError) throw provisionError
+      if (typeof provisioned?.account_id !== 'string' || typeof provisioned?.operation_id !== 'string') {
+        throw new Error('Account provisioning returned an invalid result')
+      }
+      const { data: invitation, error: invitationError } = await admin.auth.admin.inviteUserByEmail(ownerEmail, {
+        redirectTo,
+      })
+      if (invitationError || invitation?.user?.id !== ownerUserId) {
+        throw invitationError ?? new Error('Invitation returned a different user')
+      }
+      const { error: finishError } = await admin.rpc('finish_platform_identity_operation', {
+        p_operation_id: provisioned.operation_id, p_actor_user_id: operator.user.id,
+      })
+      if (finishError) throw finishError
 
       return NextResponse.json({
-        account: { id: account.id, name: account.name, plan_code: planCode, seat_limit: seatLimit, ends_at: endsAt },
+        account: { id: provisioned.account_id, name: accountName, plan_code: planCode, seat_limit: seatLimit, ends_at: endsAt },
         message: 'Cuenta creada. El propietario recibió un correo para definir su contraseña.',
       }, { status: 201 })
     } catch (provisionError) {
-      console.error('[POST /api/platform/accounts] provision error:', provisionError)
-      if (accountId) await admin.from('accounts').delete().eq('id', accountId)
-      await admin.auth.admin.deleteUser(ownerUserId)
-      return NextResponse.json({ error: 'No se pudo aprovisionar la cuenta. No se creó ningún acceso utilizable.' }, { status: 500 })
+      console.error('[POST /api/platform/accounts] provisioning result uncertain:', ownerUserId, provisionError)
+      return NextResponse.json({ code: 'PLATFORM_ACCOUNT_REVIEW_REQUIRED' }, { status: 500 })
     }
   } catch (error) {
     if (error instanceof ForbiddenError) return toErrorResponse(error)

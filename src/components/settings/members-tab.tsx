@@ -74,6 +74,9 @@ import {
   PresenceDot,
 } from '@/components/presence/presence-dot';
 import { SettingsPanelHead } from './settings-panel-head';
+import { SupportRequestsPanel } from './support-requests-panel';
+import { DestructiveRequestsPanel } from './destructive-requests-panel';
+import { OwnerMemberProvision } from './owner-member-provision';
 import { ROLE_META } from './role-meta';
 
 interface Member {
@@ -129,7 +132,7 @@ function fmtExpiresIn(iso: string, t: (key: string, values?: Record<string, stri
 export function MembersTab() {
   const t = useTranslations('Settings.members');
   const tRoles = useTranslations('Settings.roles');
-  const { user, canManageMembers } = useAuth();
+  const { user, canManageMembers, isOwner } = useAuth();
   const { getPresence, getRow, now } = usePresence();
 
   const [members, setMembers] = useState<Member[]>([]);
@@ -331,8 +334,12 @@ export function MembersTab() {
     <section className="animate-in fade-in-50 space-y-6 duration-200">
       <SettingsPanelHead
         title={t('title')}
-        description="Consulta los accesos actuales. Los nuevos usuarios se aprovisionan por el equipo de plataforma según los asientos contratados."
+        description={t('description')}
       />
+      {canManageMembers && <SupportRequestsPanel />}
+      {canManageMembers && <SupportRequestsPanel scope="full" />}
+      {isOwner && <DestructiveRequestsPanel />}
+      {isOwner && <OwnerMemberProvision onCreated={() => void loadEverything()} />}
 
       {/* Live presence summary across the roster. Updates without a
           full refresh as heartbeats and the local re-derive tick land. */}
