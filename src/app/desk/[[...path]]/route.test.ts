@@ -68,6 +68,7 @@ describe('NexoDesk same-origin gateway', () => {
     expect((await POST(oversized)).status).toBe(400)
     expect((await POST(request('/desk/integrations/nexoomni/events'))).status).toBe(404)
     expect((await POST(request('/desk/api/inbox/not-a-uuid/reply'))).status).toBe(404)
+    expect((await POST(request('/desk/api/tickets/7/messages/0/resend'))).status).toBe(404)
     expect(mocks.fetch).not.toHaveBeenCalled()
   })
   it.each([
@@ -76,6 +77,7 @@ describe('NexoDesk same-origin gateway', () => {
     '/desk/api/kb', '/desk/api/kb/4/use', '/desk/api/settings', '/desk/api/reports', '/desk/api/calls',
     '/desk/api/tickets/bulk', '/desk/api/tickets/7/presence', '/desk/api/tickets/7/portal-link', '/desk/api/tickets/7/problem',
     '/desk/api/tickets/7/assist', '/desk/api/problems/3', '/desk/api/changes/2/decision', '/desk/api/catalog/5/request',
+        '/desk/api/tickets/7/messages/12/resend',
   ])('forwards the helpdesk module path %s', async (path) => {
     expect((await POST(request(path))).status).toBe(200)
     expect(mocks.fetch.mock.calls[0][0]).toBe(`https://desk-private.example.invalid${path}`)

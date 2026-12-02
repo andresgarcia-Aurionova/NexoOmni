@@ -6,6 +6,7 @@ import { nexodeskGatewayConfig, readNexodeskBody } from '@/lib/nexodesk/gateway'
 import { verifyNexodeskReplySignature } from '@/lib/nexodesk/events'
 import { OmnichannelSendError, sendOmnichannelText } from '@/lib/omnichannel/outbound-text'
 import { SendMessageError, sendMessageToConversation } from '@/lib/whatsapp/send-message'
+import { ZernioApiError } from '@/lib/zernio/server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -108,7 +109,11 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof SendMessageError) return reject(error.status >= 500 ? 502 : error.status, error.message)
     if (error instanceof OmnichannelSendError) return reject(422, error.message)
-    console.error('[nexodesk-reply] Send failed:', error instanceof Error ? error.name : 'UnknownError')
+    if (error instanceof ZernioApiError) {
+      console.error('[nexodesk-reply] Connected channel rejected the send:', error.status)
+      return reject(502, `El canal conectado rechazó el envío (${error.status}): ${error.message.slice(0, 200)}`)
+    }
+    console.error('[nexodesk-reply] Send failed:', error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'UnknownError')
     return reject(502, 'NexoOmni no pudo enviar la respuesta. Revisa la conversación antes de reintentar.')
   }
 }

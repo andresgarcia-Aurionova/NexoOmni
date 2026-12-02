@@ -8,6 +8,8 @@ export interface AgentMessageSent {
   channelType: string
   text: string | null
   contentType?: string
+  /** Template sends carry no free text; the name keeps the thread readable downstream. */
+  templateName?: string | null
   senderId: string
 }
 
@@ -29,7 +31,8 @@ export async function dispatchAgentMessageSent(db: SupabaseClient, accountId: st
     message_id: message.messageId,
     channel_type: message.channelType,
     content_type: message.contentType ?? 'text',
-    text: message.text,
+    text: message.text
+      ?? (message.contentType === 'template' && message.templateName ? `Plantilla «${message.templateName}» enviada` : null),
     sender_type: 'agent',
     sender_id: message.senderId,
     sender_name: senderName,

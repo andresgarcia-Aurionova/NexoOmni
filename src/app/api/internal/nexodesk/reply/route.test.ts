@@ -26,6 +26,7 @@ vi.mock('@/lib/omnichannel/outbound-text', async (original) => ({
   ...(await original<typeof import('@/lib/omnichannel/outbound-text')>()), sendOmnichannelText: mocks.omnichannel,
 }))
 import { SendMessageError } from '@/lib/whatsapp/send-message'
+import { ZernioApiError } from '@/lib/zernio/server'
 import { POST } from './route'
 
 const gatewayKey = Buffer.from('19'.repeat(32), 'hex')
@@ -100,6 +101,13 @@ describe('NexoDesk reply bridge', () => {
     const response = await POST(request())
     expect(response.status).toBe(409)
     expect(await response.json()).toEqual({ error: { message: 'La ventana de 24 h está cerrada.' } })
+  })
+  it('explains connected-channel rejections instead of a bare 502', async () => {
+    mocks.tables.conversations = { id: conversationId, channel_type: 'zernio_imap' }
+    mocks.omnichannel.mockRejectedValue(new ZernioApiError('Mailbox unavailable', 503, null))
+    const response = await POST(request())
+    expect(response.status).toBe(502)
+    expect(await response.json()).toEqual({ error: { message: 'El canal conectado rechazó el envío (503): Mailbox unavailable' } })
   })
   it('rejects extra fields so callers cannot smuggle identity', async () => {
     expect((await POST(request({ ...reply, role: 'owner' }))).status).toBe(400)

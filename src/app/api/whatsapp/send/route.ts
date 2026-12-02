@@ -173,7 +173,7 @@ export async function POST(request: Request) {
       try {
         await dispatchAgentMessageSent(supabaseAdmin(), accountId, {
           conversationId, messageId: result.messageId, channelType: 'whatsapp',
-          text: content_text ?? null, contentType: message_type, senderId: userId,
+          text: content_text ?? null, contentType: message_type, templateName: template_name ?? null, senderId: userId,
         })
       } catch (eventError) {
         console.error('[whatsapp-send] message.sent event failed:', eventError instanceof Error ? eventError.name : 'UnknownError')

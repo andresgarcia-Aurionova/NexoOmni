@@ -237,16 +237,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Este canal está pausado o requiere reconexión.' }, { status: 409 })
     }
 
+    let templateText: string | null = null
     if (isTemplateSend) {
       // Same status guard as the dashboard's picker (which only ever lists
       // APPROVED rows) — this endpoint is also reachable from automations/
       // MCP with an arbitrary template name, so re-check here too.
       const { data: templateRow, error: templateError } = await db.from('message_templates')
-        .select('status').eq('account_id', accountId).eq('connector_id', conversation.connector_id)
+        .select('status, body_text').eq('account_id', accountId).eq('connector_id', conversation.connector_id)
         .eq('name', templateName).eq('language', templateLanguage).maybeSingle()
       if (templateError) throw templateError
       if (templateRow && templateRow.status !== 'APPROVED') {
         return NextResponse.json({ error: `La plantilla "${templateName}" no está aprobada (estado: ${templateRow.status}).` }, { status: 400 })
+      }
+      if (typeof templateRow?.body_text === 'string' && templateRow.body_text) {
+        templateText = renderTemplateBody(templateRow.body_text, templateBodyParams)
       }
     }
 
@@ -293,7 +297,7 @@ export async function POST(request: Request) {
       accountId, connectorId: conversation.connector_id, conversationId: conversation.id,
       internalId: externalId, local: true,
       message: {
-        sender_type: 'agent', sender_id: userId, content_type: contentType, content_text: text || (filename || 'Archivo'), media_url: isMediaSend ? mediaUrl : null,
+        sender_type: 'agent', sender_id: userId, content_type: contentType, content_text: templateText || text || (isTemplateSend ? `Plantilla: ${templateName}` : filename || 'Archivo'), media_url: isMediaSend ? mediaUrl : null,
         ...(isTemplateSend ? { template_name: templateName } : {}),
         created_at: now,
       },
@@ -305,7 +309,7 @@ export async function POST(request: Request) {
     if (updateError) throw updateError
     await dispatchAgentMessageSent(db, accountId, {
       conversationId: conversation.id, messageId: message.id, channelType: conversation.channel_type,
-      text: text || null, contentType, senderId: userId,
+      text: templateText || text || null, contentType, templateName: isTemplateSend ? templateName : null, senderId: userId,
     })
     return NextResponse.json({ message })
   } catch (error) {

@@ -608,13 +608,18 @@ async function promoteOutboundWatermark(
     }
     if (!conversationId || !watermark) return
     const lowerStatuses = status === 'read' ? ['sending', 'sent', 'delivered'] : ['sending', 'sent']
-    const { error } = await db.from('messages')
+    const { data: promoted, error } = await db.from('messages')
       .update({ status })
       .eq('conversation_id', conversationId)
       .neq('sender_type', 'customer')
       .lte('created_at', watermark)
       .in('status', lowerStatuses)
+      .select('id')
     if (error) console.error('[zernio] could not apply status watermark:', error.message)
+    // Subscribers (NexoDesk) mirror the ticks per message, so each promoted message is announced too.
+    for (const row of (promoted ?? []).slice(-50)) {
+      await dispatchMessageStatus(db, row.id as string, conversationId, status)
+    }
   } catch (error) {
     console.error('[zernio] status watermark failed:', error)
   }
@@ -658,7 +663,7 @@ async function handleOutboundStatusEvent(
   const status = eventType === 'message.delivered' ? 'delivered' : eventType === 'message.read' ? 'read' : 'failed'
   const now = new Date().toISOString()
   const statusChannel = channelFrom(message.platform ?? context.account.platform ?? context.conversation.platform)
-  const watermarkStatus = status !== 'failed' && (statusChannel === 'facebook' || statusChannel === 'instagram') ? status : null
+  const watermarkStatus = status !== 'failed' && (statusChannel === 'facebook' || statusChannel === 'instagram' || statusChannel === 'whatsapp') ? status : null
   if (candidateIds.length === 0) {
     console.warn(`[zernio] ${eventType} webhook carried no usable message id — payload:`, JSON.stringify(message).slice(0, 500))
     if (watermarkStatus) await promoteOutboundWatermark(db, watermarkStatus, context, null)
