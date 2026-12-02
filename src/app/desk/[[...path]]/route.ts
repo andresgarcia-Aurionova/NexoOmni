@@ -1,6 +1,7 @@
 import { ForbiddenError, UnauthorizedError } from '@/lib/auth/account'
 import { requireNexodeskAccess } from '@/lib/account/nexodesk'
 import { nexodeskGatewayConfig, signNexodeskRequest, isNexodeskTarget, readNexodeskBody } from '@/lib/nexodesk/gateway'
+import { accountPbxConnectSources, withConnectSources } from '@/lib/nexodesk/phone'
 import { hasMinRole } from '@/lib/auth/roles'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 
@@ -45,6 +46,12 @@ async function forward(request: Request) {
     for (const name of ['Content-Type', 'Content-Security-Policy', 'Referrer-Policy']) {
       const value = upstream.headers.get(name)
       if (value) responseHeaders.set(name, value)
+    }
+    const policy = responseHeaders.get('Content-Security-Policy')
+    if (policy && /^text\/html/i.test(responseHeaders.get('Content-Type') ?? '')) {
+      // Only the account's own PBX is allowed so the embedded NexPhone can register; failures keep the strict policy.
+      const sources = await accountPbxConnectSources(context.accountId).catch(() => [])
+      responseHeaders.set('Content-Security-Policy', withConnectSources(policy, sources))
     }
     return new Response(upstream.body, { status: upstream.status, headers: responseHeaders })
   } catch (error) {

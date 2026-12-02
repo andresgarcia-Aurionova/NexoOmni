@@ -1,6 +1,7 @@
 {
   "Nexodesk": {
     "title": "NexoDesk",
+    "opening": "Abriendo NexoDesk…",
     "help": "Mesa de ayuda independiente. Deshabilitada por defecto; solo la plataforma puede habilitarla por cliente. Deshabilitar conserva los datos y bloquea nuevas solicitudes.",
     "account": "Selecciona un cliente",
     "enable": "Habilitar NexoDesk",

@@ -1,8 +1,9 @@
 import { createHash, createHmac } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ access: vi.fn(), fetch: vi.fn() }))
+const mocks = vi.hoisted(() => ({ access: vi.fn(), fetch: vi.fn(), pbx: vi.fn() }))
 vi.mock('@/lib/account/nexodesk', () => ({ requireNexodeskAccess: mocks.access }))
+vi.mock('@/lib/nexodesk/phone', async (original) => ({ ...await original<typeof import('@/lib/nexodesk/phone')>(), accountPbxConnectSources: mocks.pbx }))
 vi.mock('@/lib/rate-limit', () => ({
   checkRateLimit: () => ({ success: true }), RATE_LIMITS: { publicApi: {} }, rateLimitResponse: vi.fn(),
 }))
@@ -18,6 +19,7 @@ beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://suite.example.invalid')
   mocks.access.mockResolvedValue({ accountId, userId, role: 'agent' })
   mocks.fetch.mockImplementation(async () => Response.json({ data: [] }))
+  mocks.pbx.mockResolvedValue([])
 })
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals() })
 const request = (path = '/desk/api/tickets', origin = 'https://suite.example.invalid') => new Request(`https://suite.example.invalid${path}`, {
@@ -71,7 +73,7 @@ describe('NexoDesk same-origin gateway', () => {
   it.each([
     '/desk/api/inbox', '/desk/api/inbox/33333333-3333-4333-8333-333333333333/reply',
     '/desk/api/tickets/7/reply', '/desk/api/tickets/7/messages', '/desk/api/tickets/7/suggestions',
-    '/desk/api/kb', '/desk/api/kb/4/use', '/desk/api/settings', '/desk/api/reports',
+    '/desk/api/kb', '/desk/api/kb/4/use', '/desk/api/settings', '/desk/api/reports', '/desk/api/calls',
   ])('forwards the 0.2 helpdesk module path %s', async (path) => {
     expect((await POST(request(path))).status).toBe(200)
     expect(mocks.fetch.mock.calls[0][0]).toBe(`https://desk-private.example.invalid${path}`)
@@ -85,6 +87,17 @@ describe('NexoDesk same-origin gateway', () => {
     mocks.access.mockResolvedValue({ accountId: '33333333-3333-4333-8333-333333333333', userId, role: 'agent' })
     expect((await POST(request())).status).toBe(403)
     expect(mocks.fetch).not.toHaveBeenCalled()
+  })
+  it('lets the desk document reach only the account PBX for the embedded phone', async () => {
+    const strict = "default-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+    mocks.pbx.mockResolvedValue(['https://pbx.example.invalid:8088', 'wss://pbx.example.invalid:8088'])
+    mocks.fetch.mockResolvedValue(new Response('<html></html>', { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': strict } }))
+    const response = await GET(new Request('https://suite.example.invalid/desk/'))
+    expect(response.headers.get('Content-Security-Policy')).toBe("default-src 'self'; connect-src 'self' https://pbx.example.invalid:8088 wss://pbx.example.invalid:8088; frame-ancestors 'none'")
+    expect(mocks.pbx).toHaveBeenCalledWith(accountId)
+    mocks.pbx.mockRejectedValue(new Error('lookup failed'))
+    mocks.fetch.mockResolvedValue(new Response('<html></html>', { headers: { 'Content-Type': 'text/html', 'Content-Security-Policy': strict } }))
+    expect((await GET(new Request('https://suite.example.invalid/desk/'))).headers.get('Content-Security-Policy')).toBe(strict)
   })
   it('sends an unauthenticated document navigation to the existing sign-in page', async () => {
     mocks.access.mockRejectedValue(new UnauthorizedError())

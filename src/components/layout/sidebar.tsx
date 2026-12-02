@@ -20,6 +20,7 @@ import {
   Crown,
   GitBranch,
   LayoutDashboard,
+  Loader2,
   LogOut,
   MessageSquare,
   PanelLeftClose,
@@ -163,7 +164,14 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   const [isPlatformOperator, setIsPlatformOperator] = useState(false);
   const [enabledModules, setEnabledModules] = useState<string[]>(['pipelines']);
   const [deskAccountId, setDeskAccountId] = useState<string | null>(null);
+  const [deskOpening, setDeskOpening] = useState(false);
   const deskT = useTranslations('Nexodesk');
+  // Coming back with the browser's back button restores this page from cache with the spinner still on.
+  useEffect(() => {
+    const reset = () => setDeskOpening(false);
+    window.addEventListener('pageshow', reset);
+    return () => window.removeEventListener('pageshow', reset);
+  }, []);
   const totalUnread = useTotalUnread();
   const unreadNotifications = useUnreadNotifications();
   const pendingCallTasks = usePendingCallTasks();
@@ -347,9 +355,24 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
           <ul className="flex flex-col gap-1">
             {!profileLoading && deskAccountId && deskAccountId === account?.id ? <li>
               {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- /desk/ is served by the gateway route, so it needs a full document navigation. */}
-              <a href="/desk/" title={deskT('title')} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-                <Building2 className="h-4 w-4 shrink-0" />
-                <span className={cn("flex-1", collapsed && "lg:hidden")}>{deskT('title')}</span>
+              <a
+                href="/desk/"
+                title={deskT('title')}
+                aria-busy={deskOpening}
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+                  if (deskOpening) event.preventDefault();
+                  else setDeskOpening(true);
+                }}
+                className={cn(
+                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground",
+                  deskOpening && "cursor-wait bg-muted text-foreground",
+                )}
+              >
+                {deskOpening
+                  ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                  : <Building2 className="h-4 w-4 shrink-0" />}
+                <span className={cn("flex-1", collapsed && "lg:hidden")}>{deskOpening ? deskT('opening') : deskT('title')}</span>
               </a>
             </li> : null}
             {navItems.filter((item) => (!item.adminOnly || accountRole === 'owner' || accountRole === 'admin' || accountRole === 'supervisor') && (!item.minRole || (!!accountRole && hasMinRole(accountRole, item.minRole))) && (!item.module || enabledModules.includes(item.module)) && (accountRole !== 'agent' || AGENT_ALLOWED_PATHS.includes(item.href)) && (accountRole !== 'supervisor' || AGENT_ALLOWED_PATHS.includes(item.href) || SUPERVISOR_EXTRA_PATHS.includes(item.href) || item.minRole === 'supervisor')).map((item) => {

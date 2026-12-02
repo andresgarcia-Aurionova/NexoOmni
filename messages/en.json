@@ -1,6 +1,7 @@
 {
   "Nexodesk": {
     "title": "NexoDesk",
+    "opening": "Opening NexoDesk…",
     "help": "Independent help desk. Disabled by default; only the platform can enable it per customer. Disabling preserves data and blocks new requests.",
     "account": "Select a customer",
     "enable": "Enable NexoDesk",
