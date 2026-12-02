@@ -8,7 +8,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 # The npm cache survives between builds, so a slow or flaky registry
 # connection only costs the packages that actually changed.
+# The VPS reaches the registry ~2x slower over IPv6, so resolve IPv4 first.
 RUN --mount=type=cache,target=/root/.npm \
+    NODE_OPTIONS=--dns-result-order=ipv4first \
     npm ci --prefer-offline --no-audit --no-fund \
       --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000
 
