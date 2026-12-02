@@ -168,14 +168,14 @@ export async function evaluateAutoReplyGates(
 /**
  * AI auto-reply for a freshly-arrived inbound message.
  *
- * Invoked from the WhatsApp webhook's `after()` block, only when no
+ * Invoked from an inbound webhook after processing, only when no
  * deterministic flow consumed the message (flows win). Mirrors the flow
  * runner's contract: it owns its try/catch and NEVER throws — a failing
  * or slow LLM call must not affect the webhook's 200 to Meta.
  *
  * Eligibility gates (any → silent no-op):
  *   - AI off / auto-reply disabled for the account
- *   - a human agent is assigned (they own the thread)
+ *   - a human agent replied after the latest customer message
  *   - auto-reply was disabled for this conversation (prior handoff)
  *   - the per-conversation reply cap is reached
  *   - there's nothing to reply to
@@ -208,6 +208,35 @@ export async function dispatchInboundToAiReply(
 
     const messages = await buildConversationContext(db, conversationId);
     if (messages.length === 0) return false;
+
+    const [{ data: conversationContext, error: conversationError }, { data: analysis, error: analysisError }] =
+      await Promise.all([
+        db
+          .from('conversations')
+          .select('channel_type, channel_source_label')
+          .eq('id', conversationId)
+          .eq('account_id', accountId)
+          .maybeSingle(),
+        db
+          .from('ai_conversation_analyses')
+          .select('summary, sentiment, next_best_action')
+          .eq('conversation_id', conversationId)
+          .eq('source', 'whatsapp')
+          .eq('status', 'completed')
+          .maybeSingle(),
+      ]);
+    if (conversationError) {
+      console.warn(
+        '[ai auto-reply] conversation context unavailable:',
+        conversationError.message
+      );
+    }
+    if (analysisError) {
+      console.warn(
+        '[ai auto-reply] prior analysis unavailable:',
+        analysisError.message
+      );
+    }
 
     // Account-wide throttle on the shared provider credential. The per-conversation
     // cap bounds one thread; this bounds a burst across many threads (a
@@ -254,6 +283,16 @@ export async function dispatchInboundToAiReply(
         conv.case_level === 'n2' || conv.case_level === 'n3'
           ? conv.case_level
           : null,
+      conversationContext:
+        conversationContext || analysis
+          ? {
+              summary: analysis?.summary ?? null,
+              sentiment: analysis?.sentiment ?? null,
+              nextBestAction: analysis?.next_best_action ?? null,
+              channelType: conversationContext?.channel_type ?? args.channelType,
+              sourceLabel: conversationContext?.channel_source_label ?? null,
+            }
+          : undefined,
     });
 
     const { text, handoff, handoffQueue, usage, provider, model, latencyMs } =
@@ -407,17 +446,18 @@ export async function dispatchInboundToAiReply(
 
     await engineSendText({
       accountId,
-      userId: configOwnerUserId,
       conversationId,
       contactId,
+      userId: configOwnerUserId,
       text,
       aiGenerated: true,
-    });
+    })
     return true;
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err);
     return false;
   }
+
 }
 
 async function loadQueues(

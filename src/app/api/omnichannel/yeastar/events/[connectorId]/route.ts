@@ -11,6 +11,7 @@ import { dispatchInboundAutomations } from '@/lib/automations/inbound'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
 import { evaluateCriticalCaseSafely } from '@/lib/critical-cases/evaluate'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
+import { isInboundMediaAnalysisPending } from '@/lib/ai/inbound-media'
 
 // Receiving an image requires a PBX download and a Storage upload before the
 // webhook can be acknowledged. Keep this bounded but above the text-only path.
@@ -462,16 +463,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
       .eq('conversation_id', conversation.id)
       .eq('sender_type', 'customer')
     const isFirstInboundMessage = (priorCustomerMessages ?? 0) === 0 || conversation.status === 'closed'
-    const { error: messageError } = await db.from('messages').insert({
-      conversation_id: conversation.id,
-      sender_type: 'customer',
-      content_type: mediaFile ? (isImage ? 'image' : 'document') : 'text',
-      content_text: contentText,
-      media_url: mediaUrl,
-      message_id: `yeastar:${connector.id}:${externalMessageId}`,
-      status: 'delivered',
-      created_at: createdAt,
-    })
+    const { data: inboundMessage, error: messageError } = await db
+      .from('messages')
+      .insert({
+        conversation_id: conversation.id,
+        sender_type: 'customer',
+        content_type: mediaFile ? (isImage ? 'image' : 'document') : 'text',
+        content_text: contentText,
+        media_url: mediaUrl,
+        message_id: `yeastar:${connector.id}:${externalMessageId}`,
+        status: 'delivered',
+        created_at: createdAt,
+      })
+      .select('id')
+      .single()
     if (messageError) throw messageError
 
     const now = new Date().toISOString()
@@ -492,34 +497,50 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
     })
     if (assignmentError) console.error('[yeastar-live-chat] automatic assignment failed:', assignmentError.message)
 
-    const { consumed: flowConsumed } = await dispatchInboundToFlows({
-      accountId: connector.account_id,
-      userId: auditUserId,
-      contactId,
-      conversationId: conversation.id,
-      channelType: 'yeastar_live_chat',
-      message: { kind: 'text', text: contentText, meta_message_id: `yeastar:${connector.id}:${externalMessageId}` },
-      isFirstInboundMessage,
-    })
-    const { contentAutomationRan } = await dispatchInboundAutomations({
-      accountId: connector.account_id,
-      contactId,
-      conversationId: conversation.id,
-      channelType: 'yeastar_live_chat',
-      messageText: contentText,
-      contactCreated,
-      isFirstInboundMessage,
-      flowConsumed,
-    })
-    if (!flowConsumed && contentText.trim()) {
-      await dispatchInboundToAiReply({
+    const mediaAnalysisPending = inboundMessage?.id
+      ? await isInboundMediaAnalysisPending(db, inboundMessage.id)
+      : false
+    if (mediaAnalysisPending) {
+      await dispatchInboundAutomations({
         accountId: connector.account_id,
-        conversationId: conversation.id,
         contactId,
-        configOwnerUserId: auditUserId,
+        conversationId: conversation.id,
         channelType: 'yeastar_live_chat',
-        automationReplied: contentAutomationRan,
+        messageText: contentText,
+        contactCreated,
+        isFirstInboundMessage,
+        flowConsumed: true,
       })
+    } else {
+      const { consumed: flowConsumed } = await dispatchInboundToFlows({
+        accountId: connector.account_id,
+        userId: auditUserId,
+        contactId,
+        conversationId: conversation.id,
+        channelType: 'yeastar_live_chat',
+        message: { kind: 'text', text: contentText, meta_message_id: `yeastar:${connector.id}:${externalMessageId}` },
+        isFirstInboundMessage,
+      })
+      const { contentAutomationRan } = await dispatchInboundAutomations({
+        accountId: connector.account_id,
+        contactId,
+        conversationId: conversation.id,
+        channelType: 'yeastar_live_chat',
+        messageText: contentText,
+        contactCreated,
+        isFirstInboundMessage,
+        flowConsumed,
+      })
+      if (!flowConsumed && contentText.trim()) {
+        await dispatchInboundToAiReply({
+          accountId: connector.account_id,
+          conversationId: conversation.id,
+          contactId,
+          configOwnerUserId: auditUserId,
+          channelType: 'yeastar_live_chat',
+          automationReplied: contentAutomationRan,
+        })
+      }
     }
     if (contentText.trim()) {
       after(() => evaluateCriticalCaseSafely({ accountId: connector.account_id, conversationId: conversation.id, triggerId: `yeastar:${connector.id}:${externalMessageId}` }))

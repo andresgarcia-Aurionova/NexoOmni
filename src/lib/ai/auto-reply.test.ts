@@ -44,7 +44,6 @@ vi.mock('./admin-client', () => ({
         return chain
       }
       if (table === 'messages') {
-        // .select().eq().eq().not() → how many human agent messages exist
         const chain = {
           select: () => chain,
           eq: () => chain,
@@ -280,6 +279,24 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
 })
 
 describe('dispatchInboundToAiReply — handoff', () => {
+  it('sends a brief handoff acknowledgment before pausing the bot', async () => {
+    h.generateReply.mockResolvedValue({
+      text: 'Lamento la experiencia. Te comunicaré con una persona.',
+      handoff: true,
+      handoffQueue: null,
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: 'Lamento la experiencia. Te comunicaré con una persona.',
+      }),
+    )
+    expect(h.state.rpcCalls).toHaveLength(1)
+    expect(h.state.updatePayload).toMatchObject({
+      ai_autoreply_disabled: true,
+    })
+  })
+
   it('disables auto-reply, writes a summary, and does not send on handoff', async () => {
     h.generateReply.mockResolvedValue({ text: '', handoff: true, handoffQueue: null })
     await dispatchInboundToAiReply(ARGS)

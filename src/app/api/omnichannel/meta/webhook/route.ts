@@ -13,6 +13,7 @@ import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { authenticateMetaWebhookConnectors } from '@/lib/omnichannel/meta-webhook-auth'
 import type { ChannelType } from '@/types'
 import { channelAddOnEntitlement, getAccountEntitlements } from '@/lib/account/entitlements'
+import { isInboundMediaAnalysisPending } from '@/lib/ai/inbound-media'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 20
@@ -548,11 +549,15 @@ async function ingestMessage(db: ReturnType<typeof admin>, connector: Connector,
     .eq('conversation_id', conversation.id)
     .eq('sender_type', 'customer')
   const isFirstInboundMessage = (priorCustomerMessages ?? 0) === 0
-  const { error: messageError } = await db.from('messages').insert({
-    conversation_id: conversation.id, sender_type: 'customer', content_type: contentType,
-    content_text: contentText, media_url: mediaUrl, message_id: `meta:${connector.id}:${messageId}`, status: 'delivered', created_at: createdAt,
-    ad_referral: adReferral,
-  })
+  const { data: inboundMessage, error: messageError } = await db
+    .from('messages')
+    .insert({
+      conversation_id: conversation.id, sender_type: 'customer', content_type: contentType,
+      content_text: contentText, media_url: mediaUrl, message_id: `meta:${connector.id}:${messageId}`, status: 'delivered', created_at: createdAt,
+      ad_referral: adReferral,
+    })
+    .select('id')
+    .single()
   if (messageError) throw messageError
 
   const reaction = extractMetaReaction(event)
@@ -569,41 +574,61 @@ async function ingestMessage(db: ReturnType<typeof admin>, connector: Connector,
   if (updateError) throw updateError
   const { error: assignmentError } = await db.rpc('auto_assign_inbound_conversation', { p_account_id: connector.account_id, p_conversation_id: conversation.id })
   if (assignmentError) console.error('[meta] automatic assignment failed:', assignmentError.message)
-  const { consumed: flowConsumed } = await dispatchInboundToFlows({
-    accountId: connector.account_id,
-    userId: auditUserId,
-    contactId,
-    conversationId: conversation.id,
-    channelType: connector.provider as ChannelType,
-    message: { kind: 'text', text: contentText, meta_message_id: messageId },
-    isFirstInboundMessage,
-  })
-  const { contentAutomationRan } = await dispatchInboundAutomations({
-    accountId: connector.account_id,
-    contactId,
-    conversationId: conversation.id,
-    channelType: connector.provider as ChannelType,
-    messageText: contentText,
-    contactCreated,
-    isFirstInboundMessage,
-    flowConsumed,
-  })
-  if (contentText.trim()) {
-    await evaluateCriticalCaseSafely({
+  const mediaAnalysisPending = inboundMessage?.id
+    ? await isInboundMediaAnalysisPending(db, inboundMessage.id)
+    : false
+  let flowConsumed = false
+  let contentAutomationRan = false
+  if (mediaAnalysisPending) {
+    await dispatchInboundAutomations({
       accountId: connector.account_id,
-      conversationId: conversation.id,
-      triggerId: `meta:${connector.id}:${messageId}`,
-    })
-  }
-  if (!flowConsumed && contentType !== 'document' && contentText.trim()) {
-    await dispatchInboundToAiReply({
-      accountId: connector.account_id,
-      conversationId: conversation.id,
       contactId,
-      configOwnerUserId: auditUserId,
+      conversationId: conversation.id,
       channelType: connector.provider as ChannelType,
-      automationReplied: contentAutomationRan,
+      messageText: contentText,
+      contactCreated,
+      isFirstInboundMessage,
+      flowConsumed: true,
     })
+  } else {
+    const flowResult = await dispatchInboundToFlows({
+      accountId: connector.account_id,
+      userId: auditUserId,
+      contactId,
+      conversationId: conversation.id,
+      channelType: connector.provider as ChannelType,
+      message: { kind: 'text', text: contentText, meta_message_id: messageId },
+      isFirstInboundMessage,
+    })
+    flowConsumed = flowResult.consumed
+    const automationResult = await dispatchInboundAutomations({
+      accountId: connector.account_id,
+      contactId,
+      conversationId: conversation.id,
+      channelType: connector.provider as ChannelType,
+      messageText: contentText,
+      contactCreated,
+      isFirstInboundMessage,
+      flowConsumed,
+    })
+    contentAutomationRan = automationResult.contentAutomationRan
+    if (contentText.trim()) {
+      await evaluateCriticalCaseSafely({
+        accountId: connector.account_id,
+        conversationId: conversation.id,
+        triggerId: `meta:${connector.id}:${messageId}`,
+      })
+    }
+    if (!flowConsumed && contentType !== 'document' && contentText.trim()) {
+      await dispatchInboundToAiReply({
+        accountId: connector.account_id,
+        conversationId: conversation.id,
+        contactId,
+        configOwnerUserId: auditUserId,
+        channelType: connector.provider as ChannelType,
+        automationReplied: contentAutomationRan,
+      })
+    }
   }
   if (created) await dispatchWebhookEvent(db, connector.account_id, 'conversation.created', { conversation_id: conversation.id, contact_id: contactId, channel_type: connector.provider, connector_id: connector.id })
   await dispatchWebhookEvent(db, connector.account_id, 'message.received', { conversation_id: conversation.id, contact_id: contactId, message_id: `meta:${connector.id}:${messageId}`, channel_type: connector.provider, content_type: contentType, text: contentText, media_url: mediaUrl, contact_name: profile?.name || null })

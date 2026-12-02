@@ -40,6 +40,7 @@ import { processReservationConfirmationJobs } from '@/lib/telephony/reservation-
 import { processCriticalCaseAlerts } from '@/lib/critical-cases/alerts'
 import { evaluateCriticalCaseSafely } from '@/lib/critical-cases/evaluate'
 import { syncZernioGoogleConnectors } from '@/lib/zernio/google-sync'
+import { dispatchAnalyzedMediaInbound } from '@/lib/ai/inbound-media'
 
 /** How far ahead of a task's due_at the reminder notification fires. */
 const TASK_REMINDER_LEAD_MINUTES = 10
@@ -636,7 +637,7 @@ async function analyzeMedia(
 async function processMediaJobs(db: ReturnType<typeof supabaseAdmin>) {
   const { data: jobs, error } = await db
     .from('ai_media_analysis_jobs')
-    .select('id, account_id, conversation_id, message_id, kind, conversation:conversations(channel_type)')
+    .select('id, account_id, conversation_id, message_id, kind, conversation:conversations(channel_type, user_id, contact_id)')
     .eq('status', 'queued')
     .order('created_at')
     .limit(3)
@@ -740,9 +741,11 @@ async function completeMediaJob(
   if (messageError) throw messageError
   await db.from('ai_media_analysis_jobs').update({ status: 'completed', error_message: null }).eq('id', job.id)
   await db.rpc('queue_ai_analysis_job', { p_account_id: job.account_id, p_conversation_id: job.conversation_id, p_trigger: 'manual', p_delay: '0 minutes' })
-  if (job.kind === 'image' || job.kind === 'document') await dispatchDocumentAutoReplySafely(db, job)
+  await evaluateCriticalCaseSafely({ accountId: job.account_id, conversationId: job.conversation_id, triggerId: `media:${job.id}` })
   if (job.kind === 'voice_note') {
-    await evaluateCriticalCaseSafely({ accountId: job.account_id, conversationId: job.conversation_id, triggerId: `media:${job.id}` })
+    await dispatchVoiceNoteInboundSafely(db, job)
+  } else {
+    await dispatchDocumentAutoReplySafely(db, job)
   }
 }
 
@@ -755,6 +758,35 @@ async function dispatchDocumentAutoReplySafely(
   } catch (error) {
     console.error(
       `[ai media] Media analysis completed but the auto-reply could not resume for message ${job.message_id}:`,
+      error,
+    )
+  }
+}
+
+async function dispatchVoiceNoteInboundSafely(
+  db: ReturnType<typeof supabaseAdmin>,
+  job: MediaJob,
+) {
+  try {
+    const { data: conversation, error } = await db
+      .from('conversations')
+      .select('contact_id, channel_type')
+      .eq('id', job.conversation_id)
+      .maybeSingle()
+    if (error) throw error
+    if (!conversation?.contact_id || !conversation.channel_type) return
+    const configOwnerUserId = await resolveAuditUserId(db, job.account_id)
+    await dispatchAnalyzedMediaInbound(db, {
+      accountId: job.account_id,
+      conversationId: job.conversation_id,
+      contactId: conversation.contact_id,
+      configOwnerUserId,
+      channelType: conversation.channel_type as ChannelType,
+      messageId: job.message_id,
+    })
+  } catch (error) {
+    console.error(
+      `[ai media] Voice-note analysis completed but the inbound could not resume for message ${job.message_id}:`,
       error,
     )
   }
