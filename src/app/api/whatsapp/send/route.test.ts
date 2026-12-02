@@ -17,6 +17,7 @@ let contactRow: Record<string, unknown> | null = null
 // The caller's role, as `requireRole` reads it off the profile. Sending
 // requires 'agent'; 'viewer' must be refused before anything reaches Meta.
 let callerRole: string = 'admin'
+let whatsappEntitled = true
 // A conversation created during the request becomes retrievable by id —
 // the shared send core re-loads the conversation (with its contact) from
 // just the id, so the mock must model insert-then-select-by-id.
@@ -44,6 +45,18 @@ function makeSupabaseMock() {
           }
         case 'accounts':
           return { data: { id: 'acct-1', name: 'Acme' }, error: null }
+        case 'account_subscriptions':
+          return {
+            data: {
+              plan_code: 'ai',
+              seat_limit: 10,
+              status: 'active',
+              ends_at: null,
+              grace_days: 0,
+              feature_overrides: { channel_whatsapp: whatsappEntitled },
+            },
+            error: null,
+          }
         case 'contacts':
           return { data: contactRow, error: null }
         case 'conversations':
@@ -75,6 +88,7 @@ function makeSupabaseMock() {
               id: 'conv-new',
               account_id: 'acct-1',
               contact_id: 'contact-1',
+              channel_type: 'whatsapp',
               contact: CONTACT,
             },
             error: null,
@@ -102,6 +116,7 @@ function makeSupabaseMock() {
           id: 'conv-new',
           account_id: 'acct-1',
           contact_id: 'contact-1',
+          channel_type: 'whatsapp',
           contact: CONTACT,
         }
       }
@@ -188,6 +203,7 @@ describe('POST /api/whatsapp/send — contact_id template path', () => {
     createdConversation = null
     contactRow = CONTACT
     callerRole = 'admin'
+    whatsappEntitled = true
     supabaseMock = makeSupabaseMock()
     sendTemplateMessage.mockClear()
   })
@@ -236,6 +252,7 @@ describe('POST /api/whatsapp/send — contact_id template path', () => {
       id: 'conv-existing',
       account_id: 'acct-1',
       contact_id: 'contact-1',
+      channel_type: 'whatsapp',
       contact: CONTACT,
     }
 
@@ -277,11 +294,13 @@ describe('POST /api/whatsapp/send — role enforcement', () => {
       id: 'conv-existing',
       account_id: 'acct-1',
       contact_id: 'contact-1',
+      channel_type: 'whatsapp',
       contact: CONTACT,
     }
     createdConversation = null
     contactRow = CONTACT
     callerRole = 'admin'
+    whatsappEntitled = true
     supabaseMock = makeSupabaseMock()
     sendTemplateMessage.mockClear()
   })
@@ -312,5 +331,15 @@ describe('POST /api/whatsapp/send — role enforcement', () => {
 
     expect(res.status).toBe(200)
     expect(sendTemplateMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses the send when WhatsApp is not entitled', async () => {
+    whatsappEntitled = false
+
+    const res = await postContactTemplate()
+
+    expect(res.status).toBe(403)
+    expect(sendTemplateMessage).not.toHaveBeenCalled()
+    expect(messageInserts).toHaveLength(0)
   })
 })
