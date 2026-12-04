@@ -8,7 +8,7 @@ import {
   META_MESSAGING_WINDOW_CLOSED_MESSAGE,
 } from '@/lib/omnichannel/messaging-window'
 import { decrypt } from '@/lib/whatsapp/encryption'
-import { replyToZernioComment, replyToZernioReview, sendZernioText } from '@/lib/zernio/server'
+import { replyToZernioComment, replyToZernioEmailThread, replyToZernioReview, sendZernioText } from '@/lib/zernio/server'
 import { persistZernioOutbound } from '@/lib/zernio/outbound-message'
 import { channelAddOnEntitlement, getAccountEntitlements } from '@/lib/account/entitlements'
 import { connectChannelForProvider } from '@/lib/zernio/channels'
@@ -93,7 +93,7 @@ async function sendViaZernio(
   }
   const { data: connector, error } = await db
     .from('omnichannel_connectors')
-    .select('zernio_account_id, status')
+    .select('zernio_account_id, zernio_metadata, status')
     .eq('id', conversation.connector_id)
     .eq('account_id', accountId)
     .maybeSingle()
@@ -114,6 +114,14 @@ async function sendViaZernio(
       connector.zernio_account_id as string,
       conversation.social_comment_id,
       text,
+    )
+  }
+  if (conversation.channel_type === 'zernio_google' || conversation.channel_type === 'zernio_imap') {
+    return replyToZernioEmailThread(
+      conversation.external_session_id,
+      connector.zernio_account_id,
+      text,
+      typeof connector.zernio_metadata?.username === 'string' ? connector.zernio_metadata.username : null,
     )
   }
   return sendZernioText(conversation.external_session_id, connector.zernio_account_id as string, text)
