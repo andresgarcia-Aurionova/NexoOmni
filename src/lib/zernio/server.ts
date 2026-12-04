@@ -702,6 +702,69 @@ export async function sendZernioText(conversationId: string, zernioAccountId: st
   return typeof id === 'string' && id.trim() ? id : null
 }
 
+export async function replyToZernioEmailThread(
+  threadId: string,
+  zernioAccountId: string,
+  text: string,
+  mailbox?: string | null,
+) {
+  const threadQuery = new URLSearchParams({ accountId: zernioAccountId })
+  const thread = await zernioFetch(
+    `/email/threads/${encodeURIComponent(threadId)}?${threadQuery.toString()}`,
+  )
+  const data = record(thread.data)
+  const nestedThread = record(data.thread ?? thread.thread)
+  const source = Array.isArray(nestedThread.messages)
+    ? nestedThread.messages
+    : Array.isArray(data.messages)
+      ? data.messages
+      : Array.isArray(thread.messages)
+        ? thread.messages
+        : []
+  const messages = source.map(record)
+  const replyable = [...messages].reverse().filter((message) => {
+    const id = asText(message.id ?? message._id ?? message.messageId ?? message.message_id)
+    return Boolean(id)
+  })
+  const mailboxAddress = mailbox?.trim().toLowerCase()
+  const target = replyable.find((message) => {
+    const direction = asText(message.direction ?? message.type)?.toLowerCase()
+    if (direction && ['outbound', 'sent'].includes(direction)) return false
+    const from = record(message.from)
+    const sender = (
+      asText(from.email ?? from.address)
+      ?? asText(message.fromEmail ?? message.from_email)
+    )?.toLowerCase()
+    return !mailboxAddress || !sender || sender !== mailboxAddress
+  }) ?? replyable[0]
+  const messageId = asText(
+    target?.id ?? target?._id ?? target?.messageId ?? target?.message_id,
+  )
+  if (!messageId) {
+    throw new Error('El hilo de correo no contiene un mensaje al que responder.')
+  }
+
+  const payload = await zernioFetch(
+    `/email/messages/${encodeURIComponent(messageId)}/reply`,
+    {
+      method: 'POST',
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      body: JSON.stringify({ accountId: zernioAccountId, text }),
+    },
+  )
+  const replyData = record(payload.data)
+  const reply = record(replyData.message ?? payload.message)
+  const id = asText(
+    reply.id
+      ?? reply._id
+      ?? replyData.messageId
+      ?? replyData.id
+      ?? payload.messageId
+      ?? payload.id,
+  )
+  return id
+}
+
 export async function replyToZernioComment(
   platformPostId: string,
   zernioAccountId: string,

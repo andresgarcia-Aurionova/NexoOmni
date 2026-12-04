@@ -10,7 +10,7 @@ import {
   META_MESSAGING_WINDOW_CLOSED_MESSAGE,
 } from '@/lib/omnichannel/messaging-window'
 import { checkRateLimit, RATE_LIMITS, rateLimitResponse } from '@/lib/rate-limit'
-import { replyToZernioComment, replyToZernioReview, sendZernioMedia, sendZernioTemplateMessage, sendZernioTemplateToConversation, sendZernioText, zernioAttachmentTypeFrom, ZernioApiError } from '@/lib/zernio/server'
+import { replyToZernioComment, replyToZernioEmailThread, replyToZernioReview, sendZernioMedia, sendZernioTemplateMessage, sendZernioTemplateToConversation, sendZernioText, zernioAttachmentTypeFrom, ZernioApiError } from '@/lib/zernio/server'
 import { persistZernioOutbound } from '@/lib/zernio/outbound-message'
 import { attachZernioConversation } from '@/lib/zernio/send-template-to-contact'
 import { renderTemplateBody } from '@/lib/whatsapp/broadcast-message-log'
@@ -121,7 +121,6 @@ export async function POST(request: Request) {
       if (!connector?.zernio_account_id || connector.status === 'paused') {
         return NextResponse.json({ error: 'Este canal está pausado o requiere reconexión.' }, { status: 409 })
       }
-
       const { data: templateRow, error: templateError } = await db.from('message_templates')
         .select('status, body_text').eq('account_id', accountId).eq('connector_id', connectorIdInput)
         .eq('name', templateName).eq('language', templateLanguage).maybeSingle()
@@ -201,6 +200,14 @@ export async function POST(request: Request) {
     if (!conversation?.connector_id || !conversation.external_session_id) {
       return NextResponse.json({ error: 'Esta conversación no tiene un destinatario conectado disponible.' }, { status: 409 })
     }
+    const isEmailConversation =
+      conversation.channel_type === 'zernio_google'
+      || conversation.channel_type === 'zernio_imap'
+    if (isEmailConversation && (isTemplateSend || isMediaSend)) {
+      return NextResponse.json({
+        error: 'Las respuestas de correo por ahora admiten texto; adjuntar archivos o enviar plantillas no está soportado.',
+      }, { status: 400 })
+    }
     if (conversation.social_comment_id && (!conversation.social_post_id || isTemplateSend || isMediaSend)) {
       return NextResponse.json({
         error: isTemplateSend || isMediaSend
@@ -231,7 +238,7 @@ export async function POST(request: Request) {
       }
     }
     const { data: connector, error: connectorError } = await db.from('omnichannel_connectors')
-      .select('zernio_account_id, status').eq('id', conversation.connector_id).eq('account_id', accountId).maybeSingle()
+      .select('zernio_account_id, zernio_metadata, status').eq('id', conversation.connector_id).eq('account_id', accountId).maybeSingle()
     if (connectorError) throw connectorError
     if (!connector?.zernio_account_id || connector.status === 'paused') {
       return NextResponse.json({ error: 'Este canal está pausado o requiere reconexión.' }, { status: 409 })
@@ -268,6 +275,15 @@ export async function POST(request: Request) {
               connector.zernio_account_id,
               conversation.social_comment_id,
               text,
+            )
+        : isEmailConversation
+          ? await replyToZernioEmailThread(
+              conversation.external_session_id,
+              connector.zernio_account_id,
+              text,
+              typeof connector.zernio_metadata?.username === 'string'
+                ? connector.zernio_metadata.username
+                : null,
             )
         : isTemplateSend
         ? await sendZernioTemplateToConversation({
