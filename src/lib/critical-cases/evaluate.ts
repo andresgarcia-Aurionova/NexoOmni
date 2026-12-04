@@ -4,14 +4,16 @@ import { generateText } from '@/lib/ai/generate'
 import { logAiUsage } from '@/lib/ai/usage'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { buildClassifierPrompt, parseClassification, transcriptForClassifier } from './classify'
-import { caseLevelRank, loadCriticalSettings, type CaseLevel } from './settings'
+import { loadCriticalSettings, type CaseLevel } from './settings'
 
 type CurrentCase = { level: string | null; source: string | null }
 
-/** AI may only raise an unclassified/AI level; it never lowers one nor overrides a human decision. */
+/** AI can recalculate its own classification for the current topic, but never
+ *  overrides a human decision or lowers an N3 until a human clears it. */
 export function shouldApplyAiLevel(current: CurrentCase, proposed: CaseLevel): boolean {
   if (current.source === 'human') return false
-  return caseLevelRank(proposed) > caseLevelRank(current.level)
+  if (current.level === 'n3' && proposed !== 'n3') return false
+  return proposed !== current.level
 }
 
 export type EvaluateArgs = { accountId: string; conversationId: string; triggerId?: string }
@@ -33,7 +35,7 @@ export async function evaluateCriticalCase(args: EvaluateArgs): Promise<CaseLeve
 
   const config = await loadAiConfig(db, args.accountId)
   if (!config) return null
-  const context = await buildConversationContext(db, args.conversationId)
+  const context = await buildConversationContext(db, args.conversationId, 8)
   if (!context.some((message) => message.role === 'user' && message.content.trim())) return null
 
   const sedeNames = settings.sedes.map((sede) => sede.name)

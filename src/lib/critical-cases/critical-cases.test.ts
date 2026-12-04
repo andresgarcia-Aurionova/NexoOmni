@@ -37,6 +37,19 @@ describe('parseClassification', () => {
     })
   })
 
+  it('does not carry an old complaint into a new billing request', () => {
+    const transcript = [
+      'Cliente: Estoy molesto porque el servicio fue muy lento.',
+      'Negocio: Lamento la experiencia. Revisaremos el caso.',
+      'Cliente: Ahora necesito la factura de mi consumo.',
+    ].join('\n')
+    expect(parseClassification(
+      '{"level":"n1","sede":"Cueva de Lobos","reason":"Nueva solicitud de facturación"}',
+      sedes,
+      transcript,
+    ).level).toBe('n1')
+  })
+
   it('rejects invalid JSON, unknown levels and extra keys', () => {
     expect(() => parseClassification('not json', sedes)).toThrow()
     expect(() => parseClassification('{"level":"n4"}', sedes)).toThrow()
@@ -45,9 +58,10 @@ describe('parseClassification', () => {
 })
 
 describe('shouldApplyAiLevel', () => {
-  it('only raises the level and never overrides a human decision', () => {
+  it('recalculates AI levels for a new topic but never overrides humans or lowers n3', () => {
     expect(shouldApplyAiLevel({ level: null, source: null }, 'n2')).toBe(true)
     expect(shouldApplyAiLevel({ level: 'n2', source: 'ai' }, 'n3')).toBe(true)
+    expect(shouldApplyAiLevel({ level: 'n2', source: 'ai' }, 'n1')).toBe(true)
     expect(shouldApplyAiLevel({ level: 'n3', source: 'ai' }, 'n2')).toBe(false)
     expect(shouldApplyAiLevel({ level: 'n2', source: 'ai' }, 'n2')).toBe(false)
     expect(shouldApplyAiLevel({ level: 'n1', source: 'human' }, 'n3')).toBe(false)
