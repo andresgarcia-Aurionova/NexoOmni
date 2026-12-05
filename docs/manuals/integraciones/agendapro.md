@@ -202,6 +202,12 @@ Haz clic en la cita y usa los botones del detalle:
 
 ## Preguntas frecuentes
 
+**¿Evita que el cliente reserve dos veces desde líneas diferentes?**
+Sí. Al crear una reserva, NexoOmni compara contacto, local/servicio y horario.
+Si la coincidencia viene de otra línea, la segunda creación queda bloqueada y
+los agentes en línea reciben una alerta. Una reserva distinta solo se permite
+después de confirmar que el cliente la solicitó.
+
 **¿Por qué no veía todas mis reservas del día?**
 Si tienes muchos profesionales con agenda llena, es posible que
 NexoOmni mostrara solo una parte — AgendaPro entrega las reservas en

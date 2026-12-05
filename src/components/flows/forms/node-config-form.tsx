@@ -545,6 +545,10 @@ interface BookAppointmentCfg {
   specialist_id?: string;
   duration_minutes?: number;
   notes?: string;
+  scope?: string;
+  scope_var_key?: string;
+  service?: string;
+  service_var_key?: string;
   next_node_key?: string;
   conflict_next?: string;
 }
@@ -637,6 +641,15 @@ function BookAppointmentForm({ cfg, allNodes, currentKey, onUpdateConfig }: { cf
     </div>
     <TextRow label="Título de la cita" value={cfg.title ?? ""} onChange={(title) => onUpdateConfig({ title })} />
     <TextRow label="Notas internas" value={cfg.notes ?? ""} onChange={(notes) => onUpdateConfig({ notes })} rows={2} />
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      <div><label className="mb-1 block text-xs text-muted-foreground">{t("appointmentScope")}</label><Input value={cfg.scope ?? ""} onChange={(event) => onUpdateConfig({ scope: event.target.value })} className="bg-muted" /></div>
+      <div><label className="mb-1 block text-xs text-muted-foreground">{t("appointmentScopeVariable")}</label><Input value={cfg.scope_var_key ?? ""} onChange={(event) => onUpdateConfig({ scope_var_key: event.target.value.replace(/[^a-zA-Z0-9_]/g, "") })} className="bg-muted font-mono text-xs" /></div>
+    </div>
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      <div><label className="mb-1 block text-xs text-muted-foreground">{t("appointmentService")}</label><Input value={cfg.service ?? ""} onChange={(event) => onUpdateConfig({ service: event.target.value })} className="bg-muted" /></div>
+      <div><label className="mb-1 block text-xs text-muted-foreground">{t("appointmentServiceVariable")}</label><Input value={cfg.service_var_key ?? ""} onChange={(event) => onUpdateConfig({ service_var_key: event.target.value.replace(/[^a-zA-Z0-9_]/g, "") })} className="bg-muted font-mono text-xs" /></div>
+    </div>
+    <p className="text-[10px] text-muted-foreground">{t("appointmentDuplicateScopeHelp")}</p>
     <div className="space-y-2">
       <label className="flex items-center gap-2 text-xs text-muted-foreground"><Switch checked={cfg.idempotent_booking === true} onCheckedChange={(checked) => onUpdateConfig({ idempotent_booking: checked })} />{t("appointmentPreventDuplicates")}</label>
       <p className="text-[10px] text-muted-foreground">{t("appointmentPreventDuplicatesHelp")}</p>

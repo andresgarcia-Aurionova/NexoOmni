@@ -41,6 +41,7 @@ import { timeMinutes } from "./time-input";
 import { matchAllowedInput } from "./allowed-input";
 import { normalizeFlowCapture } from "./input-validation";
 import { classifyFlowSentiment, decideFlowAiInput, decideFlowAiTurn } from "./ai-assist";
+import { duplicateBookingQuestion } from "@/lib/bookings/duplicate-guard";
 import {
   bookFlowAppointment,
   loadOfferedSlots,
@@ -1142,6 +1143,21 @@ async function advanceFromNodeKey(
         appointment_id: result.ok ? result.appointmentId : null,
       });
       if (!result.ok) {
+        if (result.reason === "duplicate") {
+          await flowSendText({
+            accountId: run.account_id,
+            userId: run.user_id,
+            conversationId: run.conversation_id!,
+            contactId: run.contact_id!,
+            text: duplicateBookingQuestion(result.duplicate),
+          });
+          await logEvent(db, run.id, "handoff", node.node_key, {
+            reason: "duplicate_booking_request",
+            duplicate_event_id: result.duplicate.event_id,
+          });
+          await executeHandoff(db, run, node);
+          return { outcome: "handed_off" };
+        }
         if (cfg.idempotent_booking && result.reason !== "conflict") {
           await executeHandoff(db, run, node);
           return { outcome: "handed_off" };

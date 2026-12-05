@@ -32,6 +32,7 @@ import {
   getAiCreditAlertThreshold,
 } from '@/lib/notifications/credit-alert-types';
 import { criticalLevelLabel } from '@/lib/notifications/critical-case-notification';
+import { parseDuplicateBookingNotification } from '@/lib/notifications/duplicate-booking-notification';
 
 // Keep every notification type mapped so additions fail the TypeScript check.
 const TYPE_ICON: Record<Notification['type'], typeof Bell> = {
@@ -46,6 +47,7 @@ const TYPE_ICON: Record<Notification['type'], typeof Bell> = {
   ai_credit_balance_10: Coins,
   ai_credit_balance_5: Coins,
   critical_case: ShieldAlert,
+  duplicate_booking_request: CalendarClock,
 };
 
 export default function NotificationsPage() {
@@ -53,6 +55,7 @@ export default function NotificationsPage() {
   const locale = useLocale();
   const creditAlertCopy = useTranslations('AiCreditAlerts');
   const criticalCopy = useTranslations('CriticalCases');
+  const duplicateCopy = useTranslations('BookingDuplicate');
   const { accountId } = useAuth();
   const [notifications, setNotifications] = useState<Notification[] | null>(
     null
@@ -256,12 +259,17 @@ export default function NotificationsPage() {
             const isUnread = !n.read_at;
             const creditThreshold = getAiCreditAlertThreshold(n.type);
             const criticalLevel = n.type === 'critical_case' ? criticalLevelLabel(n.body) : null;
+            const duplicateBooking = n.type === 'duplicate_booking_request'
+              ? parseDuplicateBookingNotification(n.body)
+              : null;
             const isCritical =
               n.type === 'negative_sentiment' || creditThreshold === 5 || criticalLevel !== null;
-            const isWarning = creditThreshold === 10;
+            const isWarning = creditThreshold === 10 || duplicateBooking !== null;
             const title =
               criticalLevel !== null
                 ? criticalCopy('notificationTitle', { level: criticalLevel })
+                : duplicateBooking
+                  ? duplicateCopy('notificationTitle')
                 : creditThreshold === null
                 ? n.title
                 : creditAlertCopy(
@@ -270,6 +278,15 @@ export default function NotificationsPage() {
             const body =
               criticalLevel !== null
                 ? criticalCopy('notificationBody')
+                : duplicateBooking
+                  ? duplicateCopy(
+                      duplicateBooking.kind === 'different_scope' ? 'differentScopeBody' : 'sameRequestBody',
+                      {
+                        title: duplicateBooking.title || duplicateCopy('unknownTitle'),
+                        line: duplicateBooking.line_label || duplicateCopy('unknownLine'),
+                        matchedLine: duplicateBooking.matched_line_label || duplicateCopy('unknownLine'),
+                      },
+                    )
                 : creditThreshold === null
                 ? n.body
                 : creditAlertCopy(

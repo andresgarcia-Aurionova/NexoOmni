@@ -3,7 +3,10 @@ import { createClient } from '@supabase/supabase-js'
 import { unauthorized } from '@/lib/api/v1/respond'
 import { POST } from './route'
 
-const mocks = vi.hoisted(() => ({ key: vi.fn(), entitlement: vi.fn(), live: vi.fn(), contact: vi.fn(), memory: vi.fn(), alert: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  key: vi.fn(), entitlement: vi.fn(), live: vi.fn(), contact: vi.fn(), memory: vi.fn(), alert: vi.fn(),
+  claim: vi.fn(), completeClaim: vi.fn(), cancelClaim: vi.fn(),
+}))
 vi.mock('@/lib/auth/api-context', () => ({ requireApiKey: mocks.key }))
 vi.mock('@/lib/account/entitlements', () => ({ getAccountEntitlements: mocks.entitlement }))
 vi.mock('@/lib/telephony/call-context', () => ({ findLiveCallerCall: mocks.live }))
@@ -11,6 +14,15 @@ vi.mock('@/lib/api/v1/contacts', () => ({ resolveAuditUserId: async () => 'owner
 vi.mock('@/lib/telephony/reservation-contact', () => ({ findOrCreateReservationContact: mocks.contact }))
 vi.mock('@/lib/telephony/reservation-memory', () => ({ recordReservationMemory: mocks.memory }))
 vi.mock('@/lib/telephony/reservation-alert', async (original) => ({ ...(await original<typeof import('@/lib/telephony/reservation-alert')>()), sendReservationAlert: mocks.alert }))
+vi.mock('@/lib/bookings/duplicate-guard', async (original) => {
+  const actual = await original<typeof import('@/lib/bookings/duplicate-guard')>()
+  return {
+    ...actual,
+    claimBookingRequest: mocks.claim,
+    completeBookingClaim: mocks.completeClaim,
+    cancelBookingClaim: mocks.cancelClaim,
+  }
+})
 
 let writes: { url: string; body: Record<string, unknown> }[]
 let existing: unknown[]
@@ -34,6 +46,9 @@ beforeEach(() => {
   mocks.contact.mockResolvedValue({ id: 'contact-1', created: true })
   mocks.memory.mockResolvedValue(undefined)
   mocks.alert.mockResolvedValue(2)
+  mocks.claim.mockResolvedValue({ outcome: 'claimed', claim_id: 'claim-1' })
+  mocks.completeClaim.mockResolvedValue(undefined)
+  mocks.cancelClaim.mockResolvedValue(undefined)
 })
 
 const valid = { restaurant: 'B', zone: 'terraza', party_size: 4, date: '2999-01-10', time: '20:00', customer_name: 'Ana', ai_extension: '7001' }
@@ -91,18 +106,16 @@ describe('AI receptionist reservations API', () => {
     expect((await POST(request(valid))).status).toBe(200)
     expect(mocks.contact).toHaveBeenCalledWith(expect.anything(), 'account-from-key', 'owner-1', '525512345678', 'Ana')
   })
-  it('does not link an ambiguous contact and alerts the team', async () => {
+  it('rejects an ambiguous verified caller rather than creating an uncoordinated reservation', async () => {
     mocks.contact.mockResolvedValue(null)
-    expect((await POST(request(valid))).status).toBe(200)
-    expect(writes.find((w) => w.url.includes('/appointments'))!.body.contact_id).toBeNull()
-    expect(mocks.alert.mock.calls[0][2][2]).toContain('contacto pendiente de revisión')
+    expect((await POST(request(valid))).status).toBe(400)
+    expect(writes).toHaveLength(0)
   })
-  it('keeps the reservation if contact resolution fails', async () => {
+  it('rejects the reservation if verified contact resolution fails', async () => {
     mocks.contact.mockRejectedValue(new Error('contact lookup failed'))
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect((await POST(request(valid))).status).toBe(200)
-    expect(writes.find((w) => w.url.includes('/appointments'))!.body.contact_id).toBeNull()
-    expect(mocks.alert.mock.calls[0][2][2]).toContain('contacto pendiente de revisión')
+    expect((await POST(request(valid))).status).toBe(400)
+    expect(writes).toHaveLength(0)
     expect(log).toHaveBeenCalled()
     log.mockRestore()
   })
@@ -115,8 +128,33 @@ describe('AI receptionist reservations API', () => {
   })
   it('does not duplicate a reservation when the tool retries', async () => {
     existing = { id: 'appt-0' } as unknown as unknown[]
+    mocks.claim.mockResolvedValueOnce({ outcome: 'owned_booked', claim_id: 'claim-1', booking_reference: 'appt-0' })
     const response = await POST(request(valid))
     expect(await response.json()).toMatchObject({ data: { saved: true, duplicate: true, appointment_id: 'appt-0' } })
+    expect(writes).toHaveLength(0)
+  })
+  it('blocks and identifies a cross-line duplicate before creating another reservation', async () => {
+    mocks.claim.mockResolvedValueOnce({
+      outcome: 'duplicate',
+      kind: 'same_request',
+      event_id: 'event-1',
+      matched_claim_id: 'claim-existing',
+      matched_appointment_id: 'appt-existing',
+      matched_conversation_id: 'conversation-existing',
+      line_label: 'Llamada',
+      matched_line_label: 'WhatsApp Reservas',
+      scope_key: 'restaurant_b',
+      matched_scope_key: 'restaurant_b',
+      service_key: 'restaurant_reservation',
+      matched_service_key: 'restaurant_reservation',
+      matched_title: 'Reserva Restaurante B',
+      starts_at: '2035-01-01T18:00:00.000Z',
+    })
+    const response = await POST(request(valid))
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({
+      error: { code: 'duplicate_booking_request' },
+    })
     expect(writes).toHaveLength(0)
   })
   it('stores the explicitly confirmed alternate number with the appointment', async () => {
@@ -130,6 +168,7 @@ describe('AI receptionist reservations API', () => {
   })
   it('does not pretend a changed preference was saved on a duplicate', async () => {
     existing = { id: 'appt-0', reservation_whatsapp_preference: 'caller', reservation_whatsapp_phone: null } as unknown as unknown[]
+    mocks.claim.mockResolvedValueOnce({ outcome: 'owned_booked', claim_id: 'claim-1', booking_reference: 'appt-0' })
     const response = await POST(request({ ...valid, whatsapp_preference: 'declined' }))
     expect(response.status).toBe(400)
     expect(writes).toHaveLength(0)

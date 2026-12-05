@@ -193,6 +193,19 @@ describe("contact note capture validation", () => {
   });
 
   describe("appointment reference validation", () => {
+    it("accepts valid scope and service variables", () => {
+      const nodes = [
+        { node_key: "start", node_type: "start", config: { next_node_key: "book" } },
+        { node_key: "book", node_type: "book_appointment", config: {
+          slot_var_key: "slot", scope_var_key: "sede", service_var_key: "servicio",
+          title: "Reserva", next_node_key: "end",
+        } },
+        { node_key: "end", node_type: "end", config: {} },
+      ];
+      expect(validateFlowForActivation(validFlow, nodes).filter((issue) =>
+        issue.node_key === "book" && ["scope_var_key", "service_var_key"].includes(issue.field ?? "")
+      )).toEqual([]);
+    });
     it("rejects a malformed optional reference variable", () => {
       const nodes = [
         { node_key: "start", node_type: "start", config: { next_node_key: "book" } },

@@ -85,3 +85,11 @@ Critical-case branch detection must scan older conversation history while
 classification still receives only the latest turns. Persist a newly inferred
 branch even when the AI case level is unchanged, and preserve the stored branch
 when a later classification cannot resolve one.
+
+## 2026-12-05: cross-line booking duplicate guard
+
+Duplicate booking coordination is tenant- and contact-scoped and uses a
+normalized scope, service and start time across internal appointments, flows,
+AgendaPro and voice reservations. Same requests block atomically; a different
+scope within two minutes requires explicit customer confirmation. Online agents
+receive `duplicate_booking_request` notifications with both line identities.

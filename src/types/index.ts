@@ -240,7 +240,9 @@ export type NotificationType =
   | 'ai_credit_balance_10'
   | 'ai_credit_balance_5'
   /** A conversation was classified N2/N3 (migration 208); title='critical_case', body=level. */
-  | 'critical_case';
+  | 'critical_case'
+  /** A booking attempt may duplicate a request from another line. */
+  | 'duplicate_booking_request';
 
 export interface Notification {
   id: string;

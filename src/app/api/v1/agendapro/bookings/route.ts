@@ -13,6 +13,12 @@
 import { requireApiKey } from '@/lib/auth/api-context';
 import { ok, okList, fail, toApiErrorResponse } from '@/lib/api/v1/respond';
 import { AgendaProApiError, createAgendaProBooking, listAgendaProBookings } from '@/lib/agendapro/server';
+import {
+  bookingKey,
+  claimBookingRequest,
+  completeBookingClaim,
+  duplicateBookingQuestion,
+} from '@/lib/bookings/duplicate-guard';
 
 function parseNumber(value: string | null): number | undefined {
   if (!value) return undefined;
@@ -79,6 +85,7 @@ export async function POST(request: Request) {
     const providerId = Number(body.provider_id);
     const start = typeof body.start === 'string' ? body.start : '';
     const end = typeof body.end === 'string' ? body.end : '';
+    const locationId = Number(body.location_id);
     if (!contactId || !serviceId || !providerId || !start || !end) {
       return fail('bad_request', "'contact_id', 'service_id', 'provider_id', 'start', and 'end' are required", 400);
     }
@@ -96,17 +103,58 @@ export async function POST(request: Request) {
     if (!contact) return fail('bad_request', "'contact_id' does not belong to this account", 400);
     const [firstName, ...rest] = (contact.name || 'Cliente').trim().split(/\s+/);
 
-    const created = (await createAgendaProBooking(ctx.accountId, {
-      start,
-      end,
-      service_id: serviceId,
-      provider_id: providerId,
-      price: typeof body.price === 'number' ? body.price : undefined,
-      first_name: firstName || 'Cliente',
-      last_name: rest.join(' ') || undefined,
-      email: contact.email || undefined,
-      phone: contact.phone || undefined,
-    })) as { id: number; client?: { id?: number } };
+    const startsAt = new Date(start)
+    const endsAt = new Date(end)
+    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt <= startsAt) {
+      return fail('bad_request', "'start' and 'end' must be a valid time range", 400)
+    }
+    const requestKey = typeof body.booking_request_key === 'string' && body.booking_request_key.trim()
+      ? body.booking_request_key.trim().slice(0, 240)
+      : `agendapro:${crypto.randomUUID()}`
+    const claim = await claimBookingRequest(ctx.supabase, {
+      accountId: ctx.accountId,
+      requestKey,
+      contactId,
+      sourceType: 'agendapro',
+      scopeKey: bookingKey(locationId ? `location:${locationId}` : `provider:${providerId}`),
+      serviceKey: bookingKey(`service:${serviceId}`),
+      title: `AgendaPro · servicio ${serviceId}`,
+      startsAt: startsAt.toISOString(),
+      endsAt: endsAt.toISOString(),
+      createdBy: ctx.createdBy,
+      allowDifferentScope: body.allow_different_scope === true,
+    })
+    if (claim.outcome === 'duplicate') {
+      return fail('duplicate_booking_request', duplicateBookingQuestion(claim), 409)
+    }
+    if (claim.outcome === 'owned_booked' && claim.booking_reference) {
+      return ok({ id: claim.booking_reference, duplicate: true }, 200)
+    }
+    if (claim.outcome === 'owned_pending') {
+      return fail('booking_request_in_progress', 'The same booking request is still processing; review it before retrying.', 409)
+    }
+
+    let created: { id: number; client?: { id?: number } }
+    try {
+      created = (await createAgendaProBooking(ctx.accountId, {
+        start,
+        end,
+        service_id: serviceId,
+        provider_id: providerId,
+        price: typeof body.price === 'number' ? body.price : undefined,
+        first_name: firstName || 'Cliente',
+        last_name: rest.join(' ') || undefined,
+        email: contact.email || undefined,
+        phone: contact.phone || undefined,
+      })) as { id: number; client?: { id?: number } };
+    } catch (error) {
+      // A lost AgendaPro response is indeterminate, not proof that no
+      // reservation was created. Keep the claim for review.
+      throw error
+    }
+    await completeBookingClaim(ctx.supabase, claim.claim_id, String(created.id)).catch((error) => {
+      console.error('[api/v1/agendapro/bookings] could not finalize duplicate guard claim:', error)
+    })
 
     if (created.client?.id) {
       await ctx.supabase.from('agendapro_clients').upsert({

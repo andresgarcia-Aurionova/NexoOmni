@@ -14,6 +14,10 @@ import {
   getAiCreditAlertThreshold,
 } from '@/lib/notifications/credit-alert-types';
 import { criticalLevelLabel } from '@/lib/notifications/critical-case-notification';
+import {
+  duplicateBookingNotificationConversationId,
+  parseDuplicateBookingNotification,
+} from '@/lib/notifications/duplicate-booking-notification';
 
 /** Global listener for notification rows addressed to the signed-in user. */
 export function IncomingMessageAlert() {
@@ -23,6 +27,7 @@ export function IncomingMessageAlert() {
   const locale = useLocale();
   const creditAlertCopy = useTranslations('AiCreditAlerts');
   const criticalCopy = useTranslations('CriticalCases');
+  const duplicateCopy = useTranslations('BookingDuplicate');
   const audioContextRef = useRef<AudioContext | null>(null);
 
   useEffect(() => {
@@ -73,7 +78,7 @@ export function IncomingMessageAlert() {
           oscillator.stop(endAt + 0.01);
         };
 
-        if (kind === 'negative_sentiment' || kind === 'critical_case') {
+        if (kind === 'negative_sentiment' || kind === 'critical_case' || kind === 'duplicate_booking_request') {
           // A three-pulse alarm is intentionally unlike the two-note message
           // chime, so a supervisor can recognise an escalation by ear.
           playTone(660, context.currentTime, 0.22, 0.34);
@@ -127,6 +132,7 @@ export function IncomingMessageAlert() {
         notification.type !== 'conversation_transferred' &&
         notification.type !== 'agendapro_unconfirmed_appointment' &&
         notification.type !== 'critical_case' &&
+        notification.type !== 'duplicate_booking_request' &&
         getAiCreditAlertThreshold(notification.type) === null
       ) {
         return;
@@ -164,11 +170,34 @@ export function IncomingMessageAlert() {
       playAlert(notification.type);
       const creditThreshold = getAiCreditAlertThreshold(notification.type);
       const isCriticalCase = notification.type === 'critical_case';
+      const duplicateBooking = notification.type === 'duplicate_booking_request'
+        ? parseDuplicateBookingNotification(notification.body)
+        : null;
+      const duplicateConversationId = duplicateBooking
+        ? duplicateBookingNotificationConversationId(duplicateBooking)
+        : null;
+      if (duplicateBooking && duplicateConversationId) {
+        void showDesktopMessageAlert({
+          id: notification.id,
+          conversationId: duplicateConversationId,
+          title: duplicateCopy('notificationTitle'),
+          body: duplicateCopy(
+            duplicateBooking.kind === 'different_scope' ? 'differentScopeBody' : 'sameRequestBody',
+            {
+              title: duplicateBooking.title || duplicateCopy('unknownTitle'),
+              line: duplicateBooking.line_label || duplicateCopy('unknownLine'),
+              matchedLine: duplicateBooking.matched_line_label || duplicateCopy('unknownLine'),
+            },
+          ),
+        }).catch((error: unknown) => {
+          console.error('[pwa] Could not show duplicate booking alert:', error);
+        });
+      }
       const notify = notification.type === 'negative_sentiment' ||
         isCriticalCase ||
         creditThreshold === 5
         ? toast.error
-        : creditThreshold === 10 || notification.type === 'call_follow_up' || notification.type === 'nexo_memory_alert' || notification.type === 'task_reminder' || notification.type === 'agendapro_unconfirmed_appointment'
+        : creditThreshold === 10 || notification.type === 'call_follow_up' || notification.type === 'nexo_memory_alert' || notification.type === 'task_reminder' || notification.type === 'agendapro_unconfirmed_appointment' || notification.type === 'duplicate_booking_request'
           ? toast.warning
           : notification.type === 'conversation_assigned'
             ? toast.info
@@ -177,6 +206,8 @@ export function IncomingMessageAlert() {
               : toast;
       const title = isCriticalCase
         ? criticalCopy('notificationTitle', { level: criticalLevelLabel(notification.body) })
+        : duplicateBooking
+          ? duplicateCopy('notificationTitle')
         : creditThreshold === null
           ? notification.title
           : creditAlertCopy(
@@ -186,6 +217,15 @@ export function IncomingMessageAlert() {
               );
       const description = isCriticalCase
         ? criticalCopy('notificationBody')
+        : duplicateBooking
+          ? duplicateCopy(
+              duplicateBooking.kind === 'different_scope' ? 'differentScopeBody' : 'sameRequestBody',
+              {
+                title: duplicateBooking.title || duplicateCopy('unknownTitle'),
+                line: duplicateBooking.line_label || duplicateCopy('unknownLine'),
+                matchedLine: duplicateBooking.matched_line_label || duplicateCopy('unknownLine'),
+              },
+            )
         : creditThreshold === null
             ? notification.body
             : creditAlertCopy(
@@ -282,7 +322,7 @@ export function IncomingMessageAlert() {
       audioContextRef.current?.close().catch(() => undefined);
       audioContextRef.current = null;
     };
-  }, [router, user, pushCopy, locale, creditAlertCopy, criticalCopy]);
+  }, [router, user, pushCopy, locale, creditAlertCopy, criticalCopy, duplicateCopy]);
 
   return null;
 }

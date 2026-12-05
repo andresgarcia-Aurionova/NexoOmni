@@ -1985,6 +1985,11 @@
       "noNodeDesc": "캔버스에서 노드를 선택해 설정을 편집하세요.",
       "form": {
         "appointmentReferenceVariable": "예약 참조를 저장할 변수 (선택)",
+        "appointmentScope": "지점 또는 레스토랑",
+        "appointmentScopeVariable": "지점 또는 레스토랑 변수 (선택)",
+        "appointmentService": "서비스 또는 예약 유형",
+        "appointmentServiceVariable": "서비스 변수 (선택)",
+        "appointmentDuplicateScopeHelp": "이 값은 여러 채널에서 동일한 요청을 인식하는 데 사용됩니다. 변수를 사용하려면 흐름에서 먼저 수집해야 합니다. 비워 두면 연결된 채널과 제목을 사용합니다.",
         "appointmentPreventDuplicates": "이 단계에서 중복 예약 방지",
         "appointmentNaturalSelection": "AI로 예약 시간 선택 해석",
         "appointmentNaturalSelectionHelp": "WhatsApp과 보호된 예약에서만 사용할 수 있으며 요청 날짜 키를 설정해야 합니다. 메시지에 vars.offer_date와 vars.offer_time을 이중 중괄호로 묶어 포함하세요. 기본적으로 날짜와 시간이 필요하며 동일한 이전 확인이 새 제안과 일치할 수 있습니다.",
@@ -2842,6 +2847,18 @@
       "reindexTooltip": "모든 문서를 다시 임베딩합니다 (예: 임베딩 키 추가 후)",
       "loading": "불러오는 중…"
     }
+  },
+  "BookingDuplicate": {
+    "notificationTitle": "중복 예약 가능성",
+    "sameRequestBody": "고객이 {line}에서 {title}을 요청했지만 동일한 요청이 이미 {matchedLine}에서 처리 중입니다.",
+    "differentScopeBody": "고객이 {matchedLine}에서 예약한 직후 {line}에서 {title}을 요청했습니다. 서로 다른 지점 또는 서비스를 의도했는지 확인하세요.",
+    "unknownTitle": "예약",
+    "unknownLine": "다른 채널",
+    "askSameRequest": "동일한 요청이 다른 대화에서 이미 처리 중입니다. 기존 요청을 계속하시겠습니까, 아니면 다른 예약이 필요하신가요? 안전을 위해 중복 예약은 만들지 않겠습니다.",
+    "askDifferentScope": "다른 번호에서 {title}에 대한 최근 요청을 받았습니다. 이 두 번째 예약도 필요하신가요, 아니면 같은 요청인가요?",
+    "reviewTitle": "이 요청 확인",
+    "confirmDifferent": "고객이 별도 예약임을 확인했습니다",
+    "confirmedDifferent": "두 번째 예약이 확인되었습니다. 다시 저장하세요"
   },
   "CriticalCases": {
     "emailSubject": "⚠️ 긴급 사례 {level}: {contact}",

@@ -4,6 +4,14 @@ import { toErrorResponse } from '@/lib/auth/account'
 import { deleteGoogleEvent, syncGoogleAppointment } from '@/lib/appointments/google-calendar'
 import { findConflict } from '@/lib/appointments/availability'
 import { recordAppointmentMemoryEvent, upsertAppointmentFollowUp } from '@/lib/appointments/memory'
+import {
+  bookingKey,
+  bookingLineContext,
+  cancelBookingClaim,
+  claimBookingRequest,
+  completeBookingClaim,
+  duplicateBookingQuestion,
+} from '@/lib/bookings/duplicate-guard'
 
 const STATUSES = ['scheduled', 'confirmed', 'completed', 'cancelled', 'no_show'] as const
 
@@ -128,6 +136,10 @@ export async function POST(request: Request) {
     const contactId = typeof body?.contact_id === 'string' ? body.contact_id : null
     const assignedAgentId = typeof body?.assigned_agent_id === 'string' ? body.assigned_agent_id : userId
     const specialistId = typeof body?.specialist_id === 'string' && body.specialist_id.trim() ? body.specialist_id : null
+    const sourceConversationId =
+      typeof body?.source_conversation_id === 'string' && body.source_conversation_id.trim()
+        ? body.source_conversation_id
+        : null
     const [contactResult, agentResult, specialistValid] = await Promise.all([
       contactId ? supabase.from('contacts').select('id').eq('id', contactId).eq('account_id', accountId).maybeSingle() : Promise.resolve({ data: null, error: null }),
       supabase.from('profiles').select('user_id').eq('user_id', assignedAgentId).eq('account_id', accountId).eq('is_active', true).maybeSingle(),
@@ -138,13 +150,104 @@ export async function POST(request: Request) {
     if (contactId && !contactResult.data) return NextResponse.json({ error: 'El contacto no pertenece a esta cuenta.' }, { status: 400 })
     if (!agentResult.data) return NextResponse.json({ error: 'El agente asignado no está activo en esta cuenta.' }, { status: 400 })
     if (specialistId && !specialistValid) return NextResponse.json({ error: 'El especialista no existe en esta cuenta.' }, { status: 400 })
+    if (sourceConversationId) {
+      const { data: conversation, error: conversationError } = await supabase
+        .from('conversations')
+        .select('id, contact_id')
+        .eq('id', sourceConversationId)
+        .eq('account_id', accountId)
+        .maybeSingle()
+      if (conversationError) throw conversationError
+      if (!conversation || (contactId && conversation.contact_id !== contactId)) {
+        return NextResponse.json({ error: 'La conversación no pertenece a este contacto.' }, { status: 400 })
+      }
+    }
     const googleCalendarConnectionId = typeof body?.google_calendar_connection_id === 'string' ? body.google_calendar_connection_id : null
     if (googleCalendarConnectionId && !await validGoogleConnectionId(supabase, accountId, googleCalendarConnectionId, specialistId)) {
       return NextResponse.json({ error: 'Ese calendario de Google no está disponible para este especialista.' }, { status: 400 })
     }
     // The database also refuses overlapping specialist bookings (migration
     // 116); this catches the agent case too and answers with a readable error.
-    if (await findConflict(supabase, accountId, { specialistId, agentUserId: specialistId ? null : assignedAgentId }, new Date(startsAt), new Date(endsAt))) {
+    let claimId: string | null = null
+    const bookingScope = typeof body?.booking_scope === 'string'
+      ? body.booking_scope.trim()
+      : ''
+    const bookingService = typeof body?.booking_service === 'string'
+      ? body.booking_service.trim()
+      : ''
+    const line = await bookingLineContext(supabase, accountId, sourceConversationId)
+    const scopeKey = bookingKey(
+      bookingScope || line.lineLabel || line.connectorId || (specialistId ? `specialist:${specialistId}` : 'account'),
+    )
+    const serviceKey = bookingKey(bookingService || title)
+    if (contactId) {
+      const requestKey = typeof body?.booking_request_key === 'string' && body.booking_request_key.trim()
+        ? body.booking_request_key.trim().slice(0, 240)
+        : `appointment:${crypto.randomUUID()}`
+      const claim = await claimBookingRequest(supabase, {
+        accountId,
+        requestKey,
+        contactId,
+        sourceType: 'appointment',
+        conversationId: sourceConversationId,
+        lineLabel: line.lineLabel,
+        scopeKey,
+        serviceKey,
+        title,
+        startsAt,
+        endsAt,
+        createdBy: userId,
+        allowDifferentScope: body?.allow_different_scope === true,
+      })
+      if (claim.outcome === 'duplicate') {
+        return NextResponse.json({
+          error: duplicateBookingQuestion(claim),
+          code: 'duplicate_booking_request',
+          duplicate: claim,
+          can_override: claim.kind === 'different_scope',
+        }, { status: 409 })
+      }
+      if (claim.outcome === 'owned_booked' && claim.booking_reference) {
+        const { data: owned } = await supabase
+          .from('appointments')
+          .select('id, title, starts_at, ends_at, status')
+          .eq('id', claim.booking_reference)
+          .eq('account_id', accountId)
+          .maybeSingle()
+        if (owned) return NextResponse.json({ appointment: owned, duplicate: true })
+      }
+      if (claim.outcome === 'owned_pending') {
+        return NextResponse.json({
+          error: duplicateBookingQuestion({
+            outcome: 'duplicate',
+            kind: 'same_request',
+            event_id: null,
+            matched_claim_id: claim.claim_id,
+            matched_appointment_id: null,
+            matched_conversation_id: null,
+            line_label: line.lineLabel,
+            matched_line_label: line.lineLabel,
+            scope_key: scopeKey,
+            matched_scope_key: scopeKey,
+            service_key: serviceKey,
+            matched_service_key: serviceKey,
+            matched_title: title,
+            starts_at: startsAt,
+          }),
+          code: 'booking_request_in_progress',
+        }, { status: 409 })
+      }
+      claimId = claim.claim_id
+    }
+    const conflict = await findConflict(
+      supabase,
+      accountId,
+      { specialistId, agentUserId: specialistId ? null : assignedAgentId },
+      new Date(startsAt),
+      new Date(endsAt),
+    )
+    if (conflict) {
+      await cancelBookingClaim(supabase, claimId)
       return NextResponse.json(
         { error: 'Ese horario ya está ocupado. Elige otro momento disponible.', code: 'appointment_conflict' },
         { status: 409 },
@@ -155,11 +258,22 @@ export async function POST(request: Request) {
       contact_id: contactId,
       assigned_agent_id: assignedAgentId,
       specialist_id: specialistId,
+      source_conversation_id: sourceConversationId,
+      booking_scope_key: scopeKey,
+      booking_service_key: serviceKey,
       google_calendar_connection_id: googleCalendarConnectionId,
       notes: typeof body?.notes === 'string' ? body.notes.trim().slice(0, 2000) || null : null,
       timezone: typeof body?.timezone === 'string' ? body.timezone.slice(0, 80) : 'UTC',
     }).select('id, title, notes, starts_at, ends_at, timezone, status, google_calendar_event_id, google_calendar_connection_id, google_sync_status, google_sync_error, assigned_agent_id, specialist_id, contact:contacts(name, phone)').single()
-    if (error) throw error
+    if (error) {
+      await cancelBookingClaim(supabase, claimId)
+      throw error
+    }
+    if (claimId) {
+      await completeBookingClaim(supabase, claimId, data.id).catch((claimError) => {
+        console.error('[appointments] could not finalize duplicate guard claim:', claimError)
+      })
+    }
     await supabase.from('appointment_audit_log').insert({ account_id: accountId, appointment_id: data.id, actor_user_id: userId, source: 'nexoomni', action: 'created', after_data: { title, starts_at: startsAt, ends_at: endsAt, status: data.status } })
     await syncGoogleAppointment(accountId, data).catch(async (syncError) => {
       console.error('[appointments] Google Calendar sync failed:', syncError)

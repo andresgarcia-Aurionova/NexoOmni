@@ -1,7 +1,19 @@
 import { createClient } from '@supabase/supabase-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { findConflict, getAvailableSlots } from '@/lib/appointments/availability'
+import { claimBookingRequest } from '@/lib/bookings/duplicate-guard'
 import { bookFlowAppointment, loadOfferedSlots, matchOfferConfirmation, matchSecureOffer } from './appointments'
+
+vi.mock('@/lib/bookings/duplicate-guard', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/lib/bookings/duplicate-guard')>()
+  return {
+    ...original,
+    bookingLineContext: vi.fn().mockResolvedValue({ connectorId: 'line-1', lineLabel: 'Línea 1' }),
+    claimBookingRequest: vi.fn().mockResolvedValue({ outcome: 'claimed', claim_id: 'claim-1' }),
+    completeBookingClaim: vi.fn().mockResolvedValue(undefined),
+    cancelBookingClaim: vi.fn().mockResolvedValue(undefined),
+  }
+})
 
 vi.mock('@/lib/appointments/availability', () => ({
   findConflict: vi.fn().mockResolvedValue(false),
@@ -160,6 +172,7 @@ describe('flow appointment booking', () => {
         if (path.endsWith('/appointment_schedules')) {
           return Response.json([{ timezone: 'America/Mexico_City', specialist_id: 'poc', agent_user_id: null }])
         }
+        if (path.endsWith('/appointments')) return Response.json(null)
         calls.push({ path, body: JSON.parse(String(init?.body)) })
         if (path.endsWith('/rpc/book_flow_appointment_once')) {
           return Response.json([{ result: 'already_booked', appointment_id: 'appointment', starts_at: '2035-01-01T18:00:00Z' }])
@@ -194,6 +207,68 @@ describe('flow appointment booking', () => {
       vars: { slot: '2035-01-01T18:00:00Z' },
     })
     expect(result).toEqual({ ok: false, reason: 'failed' })
+  })
+
+  it('returns the duplicate review before creating a second booking', async () => {
+    vi.mocked(claimBookingRequest).mockResolvedValueOnce({
+      outcome: 'duplicate',
+      kind: 'same_request',
+      event_id: 'event-1',
+      matched_claim_id: 'claim-existing',
+      matched_appointment_id: 'appointment-existing',
+      matched_conversation_id: 'conversation-existing',
+      line_label: 'Línea Cueva de Lobos',
+      matched_line_label: 'Línea Reservas',
+      scope_key: 'cueva_de_lobos',
+      matched_scope_key: 'cueva_de_lobos',
+      service_key: 'mesa',
+      matched_service_key: 'mesa',
+      matched_title: 'Mesa para 4',
+      starts_at: '2035-01-01T18:00:00.000Z',
+    })
+    const fetch = vi.fn()
+    const db = createClient('https://db.example.test', 'key', { global: { fetch } })
+    const result = await bookFlowAppointment(db, {
+      accountId: 'account', userId: 'owner', contactId: 'contact', conversationId: 'conversation',
+      cfg: { slot_var_key: 'slot', title: 'Mesa para 4', next_node_key: 'next' },
+      vars: { slot: '2035-01-01T18:00:00.000Z' },
+    })
+    expect(result).toMatchObject({ ok: false, reason: 'duplicate' })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('uses common flow variables as the scope and service without extra configuration', async () => {
+    vi.mocked(claimBookingRequest).mockResolvedValueOnce({
+      outcome: 'duplicate',
+      kind: 'same_request',
+      event_id: 'event-1',
+      matched_claim_id: 'claim-existing',
+      matched_appointment_id: 'appointment-existing',
+      matched_conversation_id: 'conversation-existing',
+      line_label: 'Línea 1',
+      matched_line_label: 'Línea 2',
+      scope_key: 'cueva_de_lobos',
+      matched_scope_key: 'cueva_de_lobos',
+      service_key: 'mesa',
+      matched_service_key: 'mesa',
+      matched_title: 'Mesa en Cueva de Lobos',
+      starts_at: '2035-01-01T18:00:00.000Z',
+    })
+    const db = createClient('https://db.example.test', 'key')
+    const result = await bookFlowAppointment(db, {
+      accountId: 'account', userId: 'owner', contactId: 'contact', conversationId: 'conversation',
+      cfg: { slot_var_key: 'slot', title: 'Reserva', next_node_key: 'next' },
+      vars: {
+        slot: '2035-01-01T18:00:00.000Z',
+        sede: 'Cueva de Lobos',
+        servicio: 'Mesa',
+      },
+    })
+    expect(result.ok).toBe(false)
+    expect(claimBookingRequest).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      scopeKey: 'cueva_de_lobos',
+      serviceKey: 'mesa',
+    }))
   })
 })
 

@@ -19,6 +19,7 @@ import { AgendaProRescheduleDialog } from '@/components/agendapro/reschedule-dia
 import { AgendaProBookingPopover } from '@/components/agendapro/booking-popover';
 import { AGENDAPRO_STATUS_OPTIONS, colorForStatus, normalizeStatusKey } from '@/lib/agendapro/status-colors';
 import { parseAgendaProTime } from '@/lib/agendapro/time';
+import { useTranslations } from 'next-intl';
 
 type Location = { id: number; name: string };
 type Service = { id: number; name: string; duration: number };
@@ -55,6 +56,7 @@ function todayISODate() {
 
 export default function AgendaProPage() {
   const { accountId } = useAuth();
+  const duplicateCopy = useTranslations('BookingDuplicate');
   const [connected, setConnected] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -85,6 +87,10 @@ export default function AgendaProPage() {
 
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [bookingRequestKey, setBookingRequestKey] = useState('');
+  const [duplicatePrompt, setDuplicatePrompt] = useState<string | null>(null);
+  const [duplicateCanOverride, setDuplicateCanOverride] = useState(false);
+  const [allowDifferentScope, setAllowDifferentScope] = useState(false);
   const [formContactId, setFormContactId] = useState('');
   const [formServiceId, setFormServiceId] = useState('');
   const [formProviderId, setFormProviderId] = useState('');
@@ -247,6 +253,10 @@ export default function AgendaProPage() {
     setAvailableHours([]);
     setSelectedSlot(null);
     setPreferredBlock(null);
+    setBookingRequestKey(crypto.randomUUID());
+    setDuplicatePrompt(null);
+    setDuplicateCanOverride(false);
+    setAllowDifferentScope(false);
   }
 
   /** Opens "Nueva reserva" prefilled from a click on an empty spot of the
@@ -261,6 +271,10 @@ export default function AgendaProPage() {
     setSelectedSlot(null);
     setPreferredBlock(clockFromMinutes(minutes));
     setShowForm(true);
+    setBookingRequestKey(crypto.randomUUID());
+    setDuplicatePrompt(null);
+    setDuplicateCanOverride(false);
+    setAllowDifferentScope(false);
     requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
 
@@ -289,12 +303,24 @@ export default function AgendaProPage() {
           contact_id: formContactId,
           service_id: Number(formServiceId),
           provider_id: Number(formProviderId),
+          location_id: formLocationId ? Number(formLocationId) : undefined,
           start: selectedSlot.start_time,
           end: selectedSlot.end_time,
+          booking_request_key: bookingRequestKey || crypto.randomUUID(),
+          allow_different_scope: allowDifferentScope,
         }),
       });
-      const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-      if (!response.ok) throw new Error(payload?.error || 'No se pudo crear la reserva.');
+      const payload = (await response.json().catch(() => null)) as {
+        error?: string; code?: string; can_override?: boolean
+      } | null;
+      if (!response.ok) {
+        if (payload?.code === 'duplicate_booking_request') {
+          setDuplicatePrompt(payload.error ?? duplicateCopy('notificationTitle'));
+          setDuplicateCanOverride(payload.can_override === true);
+          setAllowDifferentScope(false);
+        }
+        throw new Error(payload?.error || 'No se pudo crear la reserva.');
+      }
       toast.success('Reserva creada en AgendaPro.');
       resetForm();
       await loadBookings();
@@ -473,7 +499,15 @@ export default function AgendaProPage() {
             <RefreshCw className={loadingBookings ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
             Actualizar
           </Button>
-          <Button onClick={() => { setFormDate(selectedDate || todayISODate()); setPreferredBlock(null); setShowForm(true); }}>
+          <Button onClick={() => {
+            setFormDate(selectedDate || todayISODate());
+            setPreferredBlock(null);
+            setBookingRequestKey(crypto.randomUUID());
+            setDuplicatePrompt(null);
+            setDuplicateCanOverride(false);
+            setAllowDifferentScope(false);
+            setShowForm(true);
+          }}>
             <Plus className="h-4 w-4" />
             Nueva reserva
           </Button>
@@ -649,6 +683,27 @@ export default function AgendaProPage() {
                 </div>
               )}
             </div>
+
+            {duplicatePrompt ? (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm" role="alert">
+                <p className="font-medium">{duplicateCopy('reviewTitle')}</p>
+                <p className="mt-1 text-muted-foreground">{duplicatePrompt}</p>
+                {duplicateCanOverride ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-2"
+                    onClick={() => setAllowDifferentScope(true)}
+                    disabled={allowDifferentScope}
+                  >
+                    {allowDifferentScope
+                      ? duplicateCopy('confirmedDifferent')
+                      : duplicateCopy('confirmDifferent')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
 
             <Button onClick={() => void createBooking()} disabled={saving || !selectedSlot}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

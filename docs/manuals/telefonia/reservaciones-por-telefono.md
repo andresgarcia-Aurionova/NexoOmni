@@ -59,6 +59,8 @@ Nombre sugerido: **`nexoomni_registrar_reservacion`**.
   - `whatsapp_phone`: solo para `other`; el número que dictó el cliente.
   - `whatsapp_phone_confirmed`: `true` para `other`, únicamente cuando el
     recepcionista repitió el número y el cliente confirmó que es correcto.
+  - `allow_different_scope`: `true` solo después de que el cliente confirme
+    explícitamente que desea una segunda reserva en otro restaurante.
 
 El recepcionista debe preguntar si puede usar para WhatsApp el número desde el
 que llama. Si el cliente prefiere otro, debe solicitarlo, repetirlo y
@@ -88,6 +90,13 @@ Respuesta correcta: `{"data":{"saved":true,"appointment_id":"..."}}`. Si la
 llamada se repite con los mismos datos, devuelve `duplicate: true` y no crea
 otra reservación. El recepcionista solo debe decir que quedó registrada
 cuando recibe `saved = true`.
+
+Si ya existe otra solicitud para el mismo cliente en los dos minutos
+anteriores, o la sede/servicio y horario coinciden, la API responde con
+`duplicate_booking_request`. El recepcionista debe preguntar si se trata de
+la misma solicitud. Solo puede volver a enviar `allow_different_scope: true`
+cuando la segunda reserva corresponde a otro restaurante confirmado por el
+cliente; nunca debe usarlo para duplicar la misma sede, servicio y horario.
 
 ### 3. Validar
 
@@ -211,3 +220,4 @@ respuesta llega sin un remitente verificable, el equipo debe revisarla.
 
 - [Contexto del recepcionista de IA al transferir](/manuales/telefonia/contexto-y-transferencias-ia)
 - [Agenda de citas](/manuales/pipelines-y-citas/agenda-de-citas)
+- [Solicitudes duplicadas entre líneas](../inbox/solicitudes-duplicadas-entre-lineas.md)

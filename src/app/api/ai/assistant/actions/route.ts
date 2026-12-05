@@ -10,6 +10,12 @@ import { syncGoogleAppointment } from '@/lib/appointments/google-calendar'
 import { recordAppointmentMemoryEvent } from '@/lib/appointments/memory'
 import { AssistantActionProposalSchema } from '@/lib/assistant/action-types'
 import { SendMessageError, sendMessageToConversation } from '@/lib/whatsapp/send-message'
+import {
+  bookingKey,
+  cancelBookingClaim,
+  claimBookingRequest,
+  completeBookingClaim,
+} from '@/lib/bookings/duplicate-guard'
 
 const RequestSchema = z.object({
   action_id: z.string().uuid(),
@@ -31,6 +37,7 @@ async function executeAction(
   db: Awaited<ReturnType<typeof requireEntitlement>>['supabase'],
   accountId: string,
   userId: string,
+  actionId: string,
   raw: unknown,
 ) {
   const proposal = AssistantActionProposalSchema.parse(raw)
@@ -75,6 +82,26 @@ async function executeAction(
     if (await findConflict(db, accountId, { specialistId: null, agentUserId: userId }, startsAt, endsAt)) {
       throw new ActionPreconditionError('That appointment time is no longer available.')
     }
+    const scopeKey = bookingKey('account')
+    const serviceKey = bookingKey(action.title)
+    const claim = await claimBookingRequest(db, {
+      accountId,
+      requestKey: `assistant:${actionId}`,
+      contactId: contact.id,
+      sourceType: 'appointment',
+      scopeKey,
+      serviceKey,
+      title: action.title,
+      startsAt: startsAt.toISOString(),
+      endsAt: endsAt.toISOString(),
+      createdBy: userId,
+    })
+    if (claim.outcome === 'duplicate' || claim.outcome === 'owned_pending') {
+      throw new ActionPreconditionError('A matching booking request is already being handled. Review it before confirming another appointment.')
+    }
+    if (claim.outcome === 'owned_booked' && claim.booking_reference) {
+      return { object_type: 'appointment', object_id: claim.booking_reference }
+    }
     const { data, error } = await db.from('appointments').insert({
       account_id: accountId,
       created_by: userId,
@@ -85,8 +112,18 @@ async function executeAction(
       starts_at: startsAt.toISOString(),
       ends_at: endsAt.toISOString(),
       timezone: action.timezone,
+      booking_scope_key: scopeKey,
+      booking_service_key: serviceKey,
     }).select('id, title, notes, starts_at, ends_at, timezone, status, google_calendar_event_id, google_calendar_connection_id, assigned_agent_id, specialist_id').single()
-    if (error) throw error
+    if (error) {
+      await cancelBookingClaim(db, claim.claim_id)
+      throw error
+    }
+    await completeBookingClaim(db, claim.claim_id, data.id).catch((claimError) => {
+      console.error('[assistant action] could not finalize duplicate guard claim:', claimError)
+      // The appointment already exists. Keep the claim pending so a retry
+      // cannot create another one while this completion is being reviewed.
+    })
     try {
       const { error: auditError } = await db.from('appointment_audit_log').insert({
         account_id: accountId,
@@ -197,7 +234,7 @@ export async function POST(request: Request) {
 
     let result: { object_type: string; object_id: string }
     try {
-      result = await executeAction(context.supabase, accountId, userId, claimed.payload)
+      result = await executeAction(context.supabase, accountId, userId, actionId, claimed.payload)
     } catch (error) {
       console.error('[ai/assistant action] execution failed:', error)
       const safelyRejected = error instanceof ActionPreconditionError

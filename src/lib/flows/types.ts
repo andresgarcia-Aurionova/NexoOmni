@@ -251,6 +251,14 @@ export interface BookAppointmentNodeConfig {
   specialist_id?: string;
   /** Optional note; supports {{vars.X}} interpolation. */
   notes?: string;
+  /** Optional fixed branch/site key. */
+  scope?: string;
+  /** Optional variable containing the branch/site name. */
+  scope_var_key?: string;
+  /** Optional fixed service key; otherwise the appointment title is used. */
+  service?: string;
+  /** Optional variable containing the service name. */
+  service_var_key?: string;
   /** Optional variable for the resulting appointment reference. */
   reference_var_key?: string;
   next_node_key: string;

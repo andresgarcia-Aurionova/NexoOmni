@@ -368,6 +368,13 @@ Schedule an appointment. Scope: `appointments:write`. `title`,
 request with `409` if the slot conflicts with an existing booking for
 the same specialist (or the same agent, when no specialist is set) —
 the identical conflict check the dashboard's own booking flow uses.
+Use optional `booking_scope` and `booking_service` to identify a branch
+and service. `booking_request_key` provides idempotency across retries.
+If the same contact already has an identical request, or another scope
+was requested within two minutes, the API returns
+`duplicate_booking_request` with `409`. After explicit customer
+confirmation of a different scope, retry with
+`allow_different_scope: true`.
 Syncs to Google Calendar automatically when the account has a
 connection configured.
 
@@ -423,7 +430,11 @@ Create an AgendaPro booking. Scope: `agendapro:write`. Requires
 used to find-or-create the matching AgendaPro client), `service_id`,
 `provider_id`, `start`, `end` (ISO 8601); `price` is optional. Returns
 `400` if the slot is no longer available — call
-`GET /api/v1/agendapro/available-slots` first.
+`GET /api/v1/agendapro/available-slots` first. Include `location_id`
+when known, and `booking_request_key` for safe retries. Identical
+requests and recent multi-location requests return
+`duplicate_booking_request` with `409`; retry a confirmed different
+location with `allow_different_scope: true`.
 
 ```json
 { "contact_id": "…", "service_id": 12, "provider_id": 4, "start": "2026-10-01T15:00:00-06:00", "end": "2026-10-01T15:30:00-06:00" }

@@ -1985,6 +1985,11 @@
       "noNodeDesc": "Selecciona un nodo en el lienzo para editar su configuración.",
       "form": {
         "appointmentReferenceVariable": "Clave para guardar la referencia de la cita (opcional)",
+        "appointmentScope": "Sede o restaurante",
+        "appointmentScopeVariable": "Variable de sede o restaurante (opcional)",
+        "appointmentService": "Servicio o tipo de reserva",
+        "appointmentServiceVariable": "Variable de servicio (opcional)",
+        "appointmentDuplicateScopeHelp": "Estos datos permiten reconocer la misma solicitud entre líneas. Si se usa una variable, debe haber sido recopilada antes por el flujo. Si quedan vacíos, NexoOmni usa la línea conectada y el título.",
         "appointmentPreventDuplicates": "Evitar citas duplicadas en este paso",
         "appointmentNaturalSelection": "Interpretar selección de horario con IA",
         "appointmentNaturalSelectionHelp": "Solo WhatsApp y reservas protegidas; configura la clave de fecha solicitada. Incluye vars.offer_date y vars.offer_time entre llaves dobles. Por defecto exige fecha y hora; una confirmación antigua con los mismos datos podría coincidir con una oferta nueva.",
@@ -2830,6 +2835,18 @@
       "reindexTooltip": "Volver a incrustar (re-embed) todos los documentos (por ej. después de añadir una clave de embeddings)",
       "loading": "Cargando…"
     }
+  },
+  "BookingDuplicate": {
+    "notificationTitle": "Posible reserva duplicada",
+    "sameRequestBody": "El cliente solicitó {title} desde {line}, pero la misma solicitud ya se está atendiendo en {matchedLine}.",
+    "differentScopeBody": "El cliente solicitó {title} desde {line} pocos minutos después de una reserva en {matchedLine}. Confirma si son dos sedes o servicios intencionales.",
+    "unknownTitle": "una reserva",
+    "unknownLine": "otra línea",
+    "askSameRequest": "Ya estamos atendiendo esta misma solicitud desde otra conversación del cliente. ¿Quieres continuar esa solicitud o necesitas una reserva diferente? Por seguridad no crearé una duplicada.",
+    "askDifferentScope": "Ya recibimos otra solicitud muy reciente para {title} desde otro número. ¿También deseas esta segunda reserva o se trata de la misma solicitud?",
+    "reviewTitle": "Confirma esta solicitud",
+    "confirmDifferent": "El cliente confirmó que es una reserva distinta",
+    "confirmedDifferent": "Segunda reserva confirmada; guarda de nuevo"
   },
   "CriticalCases": {
     "emailSubject": "⚠️ Caso crítico {level}: {contact}",

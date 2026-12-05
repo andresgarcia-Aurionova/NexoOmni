@@ -1985,6 +1985,11 @@
       "noNodeDesc": "Select a node on the canvas to edit its configuration.",
       "form": {
         "appointmentReferenceVariable": "Variable for the appointment reference (optional)",
+        "appointmentScope": "Branch or restaurant",
+        "appointmentScopeVariable": "Branch or restaurant variable (optional)",
+        "appointmentService": "Service or booking type",
+        "appointmentServiceVariable": "Service variable (optional)",
+        "appointmentDuplicateScopeHelp": "These values let NexoOmni match the same request across lines. A variable must be collected earlier in the flow. If left blank, the connected line and title are used.",
         "appointmentPreventDuplicates": "Prevent duplicate appointments at this step",
         "appointmentNaturalSelection": "Interpret appointment choice with AI",
         "appointmentNaturalSelectionHelp": "WhatsApp and protected bookings only; configure the requested date key. Include vars.offer_date and vars.offer_time in double braces. By default confirmation requires date and time; an old confirmation with identical details could match a new offer.",
@@ -2842,6 +2847,18 @@
       "reindexTooltip": "Re-embed all documents (e.g. after adding an embeddings key)",
       "loading": "Loading…"
     }
+  },
+  "BookingDuplicate": {
+    "notificationTitle": "Possible duplicate booking",
+    "sameRequestBody": "The customer requested {title} from {line}, but the same request is already being handled in {matchedLine}.",
+    "differentScopeBody": "The customer requested {title} from {line} a few minutes after a booking in {matchedLine}. Confirm whether these are intentional separate locations or services.",
+    "unknownTitle": "a booking",
+    "unknownLine": "another line",
+    "askSameRequest": "We are already handling this same request in another conversation. Would you like to continue that request or do you need a different booking? I will not create a duplicate for safety.",
+    "askDifferentScope": "We recently received another request for {title} from another number. Do you also want this second booking, or is it the same request?",
+    "reviewTitle": "Confirm this request",
+    "confirmDifferent": "The customer confirmed this is a separate booking",
+    "confirmedDifferent": "Second booking confirmed; save again"
   },
   "CriticalCases": {
     "emailSubject": "⚠️ Critical case {level}: {contact}",

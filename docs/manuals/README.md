@@ -88,6 +88,7 @@ al día.
 | Miembros del equipo y roles (owner/admin/supervisor/agent/viewer) | [primeros-pasos/invitar-miembros.md](./primeros-pasos/invitar-miembros.md) | ✅ |
 | Bandeja de entrada compartida (WhatsApp/FB/IG/Chat web) | [inbox/bandeja-compartida.md](./inbox/bandeja-compartida.md) | ✅ |
 | Plantillas de mensaje y botones | [inbox/plantillas-y-botones.md](./inbox/plantillas-y-botones.md) | ✅ |
+| Evitar citas duplicadas entre líneas de WhatsApp | [inbox/solicitudes-duplicadas-entre-lineas.md](./inbox/solicitudes-duplicadas-entre-lineas.md) | ✅ |
 | Notas internas del equipo (por conversación) | [inbox/notas-internas.md](./inbox/notas-internas.md) | ✅ |
 | Reacciones y respuestas citadas | [inbox/reacciones-y-respuestas.md](./inbox/reacciones-y-respuestas.md) | ✅ |
 | Fusionar contactos duplicados (incl. multi-número) | [contactos/fusionar-contactos.md](./contactos/fusionar-contactos.md) | ✅ |

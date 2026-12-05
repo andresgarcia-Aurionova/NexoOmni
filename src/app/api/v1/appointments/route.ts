@@ -26,6 +26,13 @@ import {
 import { findConflict } from '@/lib/appointments/availability';
 import { syncGoogleAppointment } from '@/lib/appointments/google-calendar';
 import { recordAppointmentMemoryEvent } from '@/lib/appointments/memory';
+import {
+  bookingKey,
+  cancelBookingClaim,
+  claimBookingRequest,
+  completeBookingClaim,
+  duplicateBookingQuestion,
+} from '@/lib/bookings/duplicate-guard';
 
 const STATUSES = ['scheduled', 'confirmed', 'completed', 'cancelled', 'no_show'] as const;
 
@@ -129,9 +136,51 @@ export async function POST(request: Request) {
       return fail('bad_request', "'google_calendar_connection_id' is not available for this specialist", 400);
     }
 
+    const scopeKey = bookingKey(
+      typeof body.booking_scope === 'string' && body.booking_scope.trim()
+        ? body.booking_scope
+        : specialistId ? `specialist:${specialistId}` : 'account',
+    )
+    const serviceKey = bookingKey(
+      typeof body.booking_service === 'string' && body.booking_service.trim()
+        ? body.booking_service
+        : title,
+    )
+    let claimId: string | null = null
+    if (contactId) {
+      const requestKey = typeof body.booking_request_key === 'string' && body.booking_request_key.trim()
+        ? body.booking_request_key.trim().slice(0, 240)
+        : `appointment:${crypto.randomUUID()}`
+      const claim = await claimBookingRequest(ctx.supabase, {
+        accountId: ctx.accountId,
+        requestKey,
+        contactId,
+        sourceType: 'appointment',
+        scopeKey,
+        serviceKey,
+        title,
+        startsAt,
+        endsAt,
+        createdBy: auditUserId,
+        allowDifferentScope: body.allow_different_scope === true,
+      })
+      if (claim.outcome === 'duplicate') {
+        return fail('duplicate_booking_request', duplicateBookingQuestion(claim), 409)
+      }
+      if (claim.outcome === 'owned_booked' && claim.booking_reference) {
+        const owned = await getAppointmentById(ctx.supabase, ctx.accountId, claim.booking_reference)
+        if (owned) return ok({ ...owned, duplicate: true })
+      }
+      if (claim.outcome === 'owned_pending') {
+        return fail('booking_request_in_progress', 'The same booking request is still processing; review it before retrying.', 409)
+      }
+      claimId = claim.claim_id
+    }
+
     // The database also refuses overlapping specialist bookings
     // (migration 116); this catches the agent case too with a readable error.
     if (await findConflict(ctx.supabase, ctx.accountId, { specialistId, agentUserId: specialistId ? null : assignedAgentId }, new Date(startsAt), new Date(endsAt))) {
+      await cancelBookingClaim(ctx.supabase, claimId)
       return fail('bad_request', 'That time slot is already booked. Choose a different time.', 409);
     }
 
@@ -146,6 +195,8 @@ export async function POST(request: Request) {
         contact_id: contactId,
         assigned_agent_id: assignedAgentId,
         specialist_id: specialistId,
+        booking_scope_key: scopeKey,
+        booking_service_key: serviceKey,
         google_calendar_connection_id: googleCalendarConnectionId,
         notes: typeof body.notes === 'string' ? body.notes.trim().slice(0, 2000) || null : null,
         timezone: typeof body.timezone === 'string' ? body.timezone.slice(0, 80) : 'UTC',
@@ -153,10 +204,16 @@ export async function POST(request: Request) {
       .select(APPOINTMENT_SELECT)
       .single();
     if (insertError) {
+      await cancelBookingClaim(ctx.supabase, claimId)
       console.error('[api/v1/appointments] insert error:', insertError);
       return fail('internal', 'Failed to create appointment', 500);
     }
     const created = createdRow as unknown as ApiAppointment;
+    if (claimId) {
+      await completeBookingClaim(ctx.supabase, claimId, created.id).catch((error) => {
+        console.error('[api/v1/appointments] could not finalize duplicate guard claim:', error)
+      })
+    }
 
     await ctx.supabase.from('appointment_audit_log').insert({
       account_id: ctx.accountId,

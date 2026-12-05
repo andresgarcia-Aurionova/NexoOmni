@@ -238,4 +238,6 @@ ese momento.
 
 ## Ver también
 
+- [Solicitudes duplicadas entre líneas](../inbox/solicitudes-duplicadas-entre-lineas.md)
+
 - [Automatizaciones](./automatizaciones.md)

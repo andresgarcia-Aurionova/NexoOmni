@@ -28,6 +28,7 @@ import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { AppointmentSchedules } from '@/components/appointments/appointment-schedules';
 import { toast } from 'sonner';
+import { useTranslations } from 'next-intl';
 
 type Appointment = {
   id: string;
@@ -107,6 +108,7 @@ function auditLabel(audit: Appointment['latest_audit']) {
 
 export default function AppointmentsPage() {
   const { accountId, user, accountRole } = useAuth();
+  const duplicateCopy = useTranslations('BookingDuplicate');
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
@@ -114,6 +116,10 @@ export default function AppointmentsPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [bookingRequestKey, setBookingRequestKey] = useState('');
+  const [duplicatePrompt, setDuplicatePrompt] = useState<string | null>(null);
+  const [duplicateCanOverride, setDuplicateCanOverride] = useState(false);
+  const [allowDifferentScope, setAllowDifferentScope] = useState(false);
   const [title, setTitle] = useState('');
   const [startsAt, setStartsAt] = useState('');
   const [endsAt, setEndsAt] = useState('');
@@ -329,6 +335,10 @@ export default function AppointmentsPage() {
         googleConnections[0]?.id ||
         ''
     );
+    setBookingRequestKey(crypto.randomUUID());
+    setDuplicatePrompt(null);
+    setDuplicateCanOverride(false);
+    setAllowDifferentScope(false);
     setShowForm(false);
   }
 
@@ -413,6 +423,10 @@ export default function AppointmentsPage() {
         specialist_id: specialistId || null,
         notes,
         google_calendar_connection_id: googleCalendarConnectionId || null,
+        ...(!editingId ? {
+          booking_request_key: bookingRequestKey || crypto.randomUUID(),
+          allow_different_scope: allowDifferentScope,
+        } : {}),
       };
       const response = await fetch('/api/appointments', {
         method: editingId ? 'PATCH' : 'POST',
@@ -421,9 +435,17 @@ export default function AppointmentsPage() {
       });
       const payload = (await response.json().catch(() => null)) as {
         error?: string;
+        code?: string;
+        can_override?: boolean;
       } | null;
-      if (!response.ok)
+      if (!response.ok) {
+        if (payload?.code === 'duplicate_booking_request') {
+          setDuplicatePrompt(payload.error ?? duplicateCopy('notificationTitle'));
+          setDuplicateCanOverride(payload.can_override === true);
+          setAllowDifferentScope(false);
+        }
         throw new Error(payload?.error || 'No se pudo guardar la cita.');
+      }
       toast.success(
         editingId
           ? 'Cita actualizada y sincronizada con Google Calendar.'
@@ -1150,6 +1172,26 @@ export default function AppointmentsPage() {
               className="grid gap-3 sm:grid-cols-2"
               onSubmit={saveAppointment}
             >
+              {duplicatePrompt ? (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm sm:col-span-2" role="alert">
+                  <p className="font-medium">{duplicateCopy('reviewTitle')}</p>
+                  <p className="mt-1 text-muted-foreground">{duplicatePrompt}</p>
+                  {duplicateCanOverride ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-2"
+                      onClick={() => setAllowDifferentScope(true)}
+                      disabled={allowDifferentScope}
+                    >
+                      {allowDifferentScope
+                        ? duplicateCopy('confirmedDifferent')
+                        : duplicateCopy('confirmDifferent')}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               <Input
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}

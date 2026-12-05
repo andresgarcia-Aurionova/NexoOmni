@@ -41,6 +41,11 @@ cancela el evento en Google, la cita se marca cancelada aquí también.
 
 ## Preguntas frecuentes
 
+**¿Qué pasa si el cliente solicita la misma cita desde otra línea?**
+NexoOmni detecta la coincidencia por contacto, sede/servicio y fecha/hora.
+Pausa la segunda creación, avisa a los agentes en línea y pide confirmar antes
+de registrar una reserva adicional. [Ver control entre líneas](../inbox/solicitudes-duplicadas-entre-lineas.md)
+
 **¿Se envían recordatorios automáticos al cliente?**
 Sí, si la cita tiene una conversación de WhatsApp de origen y el
 cliente escribió dentro de las últimas 24 horas (regla de Meta).

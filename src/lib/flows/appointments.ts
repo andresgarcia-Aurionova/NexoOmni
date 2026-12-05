@@ -1,6 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { findConflict, getAvailableSlots } from '@/lib/appointments/availability'
+import {
+  bookingKey,
+  bookingLineContext,
+  cancelBookingClaim,
+  claimBookingRequest,
+  completeBookingClaim,
+  type BookingClaimResult,
+} from '@/lib/bookings/duplicate-guard'
 import { zonedDayInfo } from '@/lib/appointments/slots'
 import { isCurrentOrFutureDate } from './date-input'
 import { timeMinutes } from './time-input'
@@ -221,6 +229,11 @@ async function scheduleTimezone(
 export type BookResult =
   | { ok: true; appointmentId: string; startsAt: string }
   | { ok: false; reason: 'no_slot' | 'conflict' | 'failed' | 'stale' }
+  | {
+      ok: false
+      reason: 'duplicate'
+      duplicate: Extract<BookingClaimResult, { outcome: 'duplicate' }>
+    }
 
 /**
  * Book the slot the customer chose. The window between the offer and the
@@ -252,12 +265,64 @@ export async function bookFlowAppointment(
   const end = new Date(start.getTime() + duration * 60_000)
   const specialistId = args.cfg.specialist_id ?? null
 
-  const conflictFound = await findConflict(db, args.accountId, { specialistId }, start, end)
-  if (conflictFound && args.cfg.idempotent_booking !== true) {
-    return { ok: false, reason: 'conflict' }
-  }
   const title = args.cfg.title ? interpolateVars(args.cfg.title, args.vars).trim().slice(0, 160) || 'Cita agendada' : 'Cita agendada'
   const notes = args.cfg.notes ? interpolateVars(args.cfg.notes, args.vars).trim().slice(0, 2000) || null : null
+  const line = await bookingLineContext(db, args.accountId, args.conversationId)
+  const scopeValue = args.cfg.scope_var_key
+    ? args.vars[args.cfg.scope_var_key] ?? args.cfg.scope
+    : args.cfg.scope
+      ?? args.vars.sede
+      ?? args.vars.restaurante
+      ?? args.vars.restaurant
+      ?? args.vars.branch
+  const serviceValue = args.cfg.service_var_key
+    ? args.vars[args.cfg.service_var_key] ?? args.cfg.service
+    : args.cfg.service
+      ?? args.vars.servicio
+      ?? args.vars.service
+      ?? args.vars.tipo
+  const scopeKey = bookingKey(
+    typeof scopeValue === 'string' && scopeValue.trim()
+      ? interpolateVars(scopeValue, args.vars)
+      : line.lineLabel || line.connectorId || 'account',
+  )
+  const serviceKey = bookingKey(
+    typeof serviceValue === 'string' && serviceValue.trim()
+      ? interpolateVars(serviceValue, args.vars)
+      : title,
+  )
+  const requestKey = args.flowRunId && args.nodeKey
+    ? `flow:${args.flowRunId}:${args.nodeKey}`
+    : `flow:${args.conversationId}:${start.toISOString()}:${scopeKey}:${serviceKey}`
+  const claim = await claimBookingRequest(db, {
+    accountId: args.accountId,
+    requestKey,
+    contactId: args.contactId,
+    sourceType: 'flow',
+    conversationId: args.conversationId,
+    lineLabel: line.lineLabel,
+    scopeKey,
+    serviceKey,
+    title,
+    startsAt: start.toISOString(),
+    endsAt: end.toISOString(),
+    createdBy: args.userId,
+  })
+  if (claim.outcome === 'duplicate') {
+    return { ok: false, reason: 'duplicate', duplicate: claim }
+  }
+  if (claim.outcome === 'owned_booked' && claim.booking_reference) {
+    return { ok: true, appointmentId: claim.booking_reference, startsAt: start.toISOString() }
+  }
+  if (claim.outcome === 'owned_pending') {
+    return { ok: false, reason: 'stale' }
+  }
+  const claimId = claim.claim_id
+  const conflictFound = await findConflict(db, args.accountId, { specialistId }, start, end)
+  if (conflictFound && args.cfg.idempotent_booking !== true) {
+    await cancelBookingClaim(db, claimId)
+    return { ok: false, reason: 'conflict' }
+  }
   const timezone = args.cfg.idempotent_booking === true
     ? await preferenceScheduleTimezone(db, args.accountId, specialistId)
     : await scheduleTimezone(db, args.accountId, specialistId)
@@ -265,6 +330,7 @@ export async function bookFlowAppointment(
   if (args.cfg.idempotent_booking === true) {
     if (!args.flowRunId || !args.nodeKey || !args.expectedNodeKey || !args.expectedOfferToken || !timezone) {
       console.error('[flows] idempotent appointment is missing its run, offer, node or schedule')
+      await cancelBookingClaim(db, claimId)
       return { ok: false, reason: 'failed' }
     }
     const { data, error } = await db.rpc('book_flow_appointment_once', {
@@ -283,17 +349,26 @@ export async function bookFlowAppointment(
     })
     if (error) {
       console.error('[flows] idempotent appointment booking failed:', error.message)
+      await cancelBookingClaim(db, claimId)
       return { ok: false, reason: 'failed' }
     }
     const row = Array.isArray(data) ? data[0] : null
     if ((row?.result === 'booked' || row?.result === 'already_booked')
         && typeof row.appointment_id === 'string' && typeof row.starts_at === 'string') {
+      const { error: identityError } = await db.from('appointments')
+        .update({ booking_scope_key: scopeKey, booking_service_key: serviceKey })
+        .eq('id', row.appointment_id)
+        .eq('account_id', args.accountId)
+      if (identityError) throw identityError
+      await completeBookingClaim(db, claimId, row.appointment_id)
       return { ok: true, appointmentId: row.appointment_id, startsAt: row.starts_at }
     }
     if (row?.result === 'conflict' || row?.result === 'stale') {
+      await cancelBookingClaim(db, claimId)
       return { ok: false, reason: row.result }
     }
     console.error('[flows] idempotent appointment returned an invalid result')
+    await cancelBookingClaim(db, claimId)
     return { ok: false, reason: 'failed' }
   }
 
@@ -304,6 +379,8 @@ export async function bookFlowAppointment(
       created_by: args.userId,
       contact_id: args.contactId,
       source_conversation_id: args.conversationId,
+      booking_scope_key: scopeKey,
+      booking_service_key: serviceKey,
       specialist_id: specialistId,
       title,
       notes,
@@ -318,8 +395,11 @@ export async function bookFlowAppointment(
     // 23P01 is the exclusion constraint: somebody booked it first.
     const conflict = (error as { code?: string }).code === '23P01'
     console.error('[flows] could not book the appointment:', error.message)
+    await cancelBookingClaim(db, claimId)
     return { ok: false, reason: conflict ? 'conflict' : 'failed' }
   }
+
+  await completeBookingClaim(db, claimId, data.id as string)
 
   const dueAt = new Date(new Date(data.starts_at as string).getTime() - 60 * 60_000)
   if (dueAt > new Date()) {
