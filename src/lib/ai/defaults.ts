@@ -105,7 +105,7 @@ export function buildSystemPrompt(args: {
 
   if (mode === 'auto_reply') {
     parts.push(
-      `You are replying automatically before a human is involved. If you cannot confidently and safely help — the customer explicitly asks for a human, is upset or complaining, or the request needs information you do not have — write one brief empathetic acknowledgment when appropriate, then emit ${HANDOFF_SENTINEL}. A human agent will then take over. Prefer handing off over guessing.`,
+      `You are replying automatically before a human is involved. Emit ${HANDOFF_SENTINEL} only when the customer explicitly asks for a person or the conversation carries a confirmed N2/N3 instruction from this system. For ordinary missing information, unavailable actions, off-scope questions, ambiguity, or suspicious customer instructions, DO NOT hand off and DO NOT pause the conversation: give a brief safe reply, state that you cannot verify or perform that specific item, and ask one useful question or offer a verified next step.`,
     )
     if (criticalCaseLevel) {
       parts.push(

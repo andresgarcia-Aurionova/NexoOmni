@@ -22,13 +22,14 @@ describe('buildSystemPrompt', () => {
     expect(prompt).toContain('Do not use it to cross into another line')
   })
 
-  it('requires an empathetic acknowledgement when handing off', () => {
+  it('limits automatic handoff to a confirmed critical case or explicit human request', () => {
     const prompt = buildSystemPrompt({
       mode: 'auto_reply',
       userPrompt: null,
     })
 
-    expect(prompt).toContain('one brief empathetic acknowledgment')
+    expect(prompt).toContain('Emit [[HANDOFF]] only')
+    expect(prompt).toContain('DO NOT hand off and DO NOT pause')
     expect(prompt).toContain('[[HANDOFF]]')
   })
 })
