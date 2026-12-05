@@ -7,7 +7,7 @@ vi.mock('@/lib/ai/generate', () => ({ generateText: vi.fn() }))
 vi.mock('@/lib/ai/usage', () => ({ logAiUsage: vi.fn() }))
 
 import { parseClassification } from './classify'
-import { shouldApplyAiLevel } from './evaluate'
+import { shouldApplyAiCase, shouldApplyAiLevel } from './evaluate'
 import { criticalCaseWhatsAppParams } from './alert-copy'
 import { parseCriticalSettings } from './settings'
 import { criticalLevelLabel } from '@/lib/notifications/critical-case-notification'
@@ -35,6 +35,21 @@ describe('parseClassification', () => {
       sede: 'Cueva de Lobos',
       reason: 'Seguimiento al cliente',
     })
+  })
+
+  it('uses the full branch history when recent messages omit the sede', () => {
+    const recentTranscript = 'Cliente: No pedí esos productos.\nNegocio: Entiendo tu molestia y revisaremos el ticket.'
+    const branchHistory = [
+      'Cliente: Cueva de Lobos, mañana a las ocho.',
+      'Negocio: Claro, registro Cueva de Lobos.',
+      recentTranscript,
+    ].join('\n')
+    expect(parseClassification(
+      '{"level":"n2","sede":null,"reason":"Productos no solicitados"}',
+      sedes,
+      recentTranscript,
+      branchHistory,
+    ).sede).toBe('Cueva de Lobos')
   })
 
   it('does not carry an old complaint into a new billing request', () => {
@@ -79,6 +94,17 @@ describe('shouldApplyAiLevel', () => {
     expect(shouldApplyAiLevel({ level: 'n3', source: 'ai' }, 'n2')).toBe(false)
     expect(shouldApplyAiLevel({ level: 'n2', source: 'ai' }, 'n2')).toBe(false)
     expect(shouldApplyAiLevel({ level: 'n1', source: 'human' }, 'n3')).toBe(false)
+  })
+
+  it('updates a newly identified sede even when the AI level is unchanged', () => {
+    expect(shouldApplyAiCase(
+      { level: 'n1', source: 'ai', sede: null },
+      { level: 'n1', sede: 'Cueva de Lobos' },
+    )).toBe(true)
+    expect(shouldApplyAiCase(
+      { level: 'n1', source: 'human', sede: null },
+      { level: 'n1', sede: 'Cueva de Lobos' },
+    )).toBe(false)
   })
 })
 

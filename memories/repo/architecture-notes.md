@@ -78,3 +78,10 @@ Routine disputed charges, incorrect tickets and billing complaints are N2;
 only explicit fraud or another serious risk justifies N3. The SMTP helper must
 verify Nodemailer's accepted/rejected recipient arrays before an outbox row is
 marked sent, otherwise provider rejection looks like a successful delivery.
+
+## 2026-12-05: critical case branch persistence
+
+Critical-case branch detection must scan older conversation history while
+classification still receives only the latest turns. Persist a newly inferred
+branch even when the AI case level is unchanged, and preserve the stored branch
+when a later classification cannot resolve one.

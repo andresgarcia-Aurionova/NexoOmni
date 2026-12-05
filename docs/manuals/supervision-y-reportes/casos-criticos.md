@@ -21,6 +21,9 @@ Para incidentes de salud, la clasificación usa una regla adicional: síntomas,
 posible intoxicación o que se haya enfermado un grupo/familia después de comer
 se elevan a N3 aunque el modelo proponga un nivel menor. También se reconocen
 nombres parciales de sedes, por ejemplo “Lobos” como **Cueva de Lobos**.
+La sede identificada queda guardada en el caso, incluso si el nivel no cambia;
+las alertas consultan el historial reciente y anterior para no perderla cuando
+la conversación continúa después de haberla mencionado.
 Un ticket incorrecto, una propina o un cargo disputado sin una alegación
 explícita de fraude se clasifica como N2.
 

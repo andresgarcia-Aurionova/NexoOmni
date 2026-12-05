@@ -96,6 +96,7 @@ export function parseClassification(
   text: string,
   sedeNames: string[],
   transcript = '',
+  sedeTranscript = transcript,
 ): CaseClassification {
   const trimmed = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
   let raw: unknown
@@ -105,7 +106,7 @@ export function parseClassification(
     throw new Error('Case classifier returned invalid JSON.')
   }
   const parsed = Classification.parse(raw)
-  const sede = resolveSedeName(parsed.sede, sedeNames, transcript)
+  const sede = resolveSedeName(parsed.sede, sedeNames, sedeTranscript)
   const currentTurn = currentCustomerTurn(transcript)
   const heuristic = heuristicCaseLevel(currentTurn)
   if (parsed.level === 'n3' && isRoutineBillingComplaint(currentTurn)) {
@@ -118,9 +119,9 @@ export function parseClassification(
 }
 
 /** Renders the transcript as a single user message so the model never treats it as its own turns. */
-export function transcriptForClassifier(messages: ChatMessage[]): string {
-  return messages
+export function transcriptForClassifier(messages: ChatMessage[], maxLength = 12_000): string {
+  const transcript = messages
     .map((message) => `${message.role === 'user' ? 'Cliente' : 'Negocio'}: ${message.content.slice(0, 1500)}`)
     .join('\n')
-    .slice(-12000)
+  return maxLength > 0 ? transcript.slice(-maxLength) : transcript
 }
