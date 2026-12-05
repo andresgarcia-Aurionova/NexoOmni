@@ -71,3 +71,10 @@ The AI automatic-reply ceiling spans `ai_configs`' database check, the
 `/api/ai/config` validator and the settings UI. Do not raise only one layer:
 the current supported range is 1-50, with migration 215 replacing the original
 1-20 constraint without editing migration 029.
+
+## 2026-12-05: critical alert severity and SMTP delivery
+
+Routine disputed charges, incorrect tickets and billing complaints are N2;
+only explicit fraud or another serious risk justifies N3. The SMTP helper must
+verify Nodemailer's accepted/rejected recipient arrays before an outbox row is
+marked sent, otherwise provider rejection looks like a successful delivery.

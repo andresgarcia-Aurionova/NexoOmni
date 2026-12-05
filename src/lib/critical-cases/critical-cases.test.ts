@@ -50,6 +50,20 @@ describe('parseClassification', () => {
     ).level).toBe('n1')
   })
 
+  it('keeps a disputed ticket as n2 unless fraud or another serious risk is explicit', () => {
+    const transcript = 'Cliente: Me cobraron 1024 pesos por alitas y una cerveza que no pedí; el cargo está mal.'
+    expect(parseClassification(
+      '{"level":"n3","sede":"Cueva de Lobos","reason":"Cobro indebido"}',
+      sedes,
+      transcript,
+    ).level).toBe('n2')
+    expect(parseClassification(
+      '{"level":"n3","sede":"Cueva de Lobos","reason":"Posible fraude"}',
+      sedes,
+      'Cliente: Creo que hicieron un cargo fraudulento en mi cuenta.',
+    ).level).toBe('n3')
+  })
+
   it('rejects invalid JSON, unknown levels and extra keys', () => {
     expect(() => parseClassification('not json', sedes)).toThrow()
     expect(() => parseClassification('{"level":"n4"}', sedes)).toThrow()

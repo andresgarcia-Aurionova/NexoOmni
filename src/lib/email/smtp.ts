@@ -1,6 +1,7 @@
 import 'server-only';
 
 import nodemailer from 'nodemailer';
+import { assertSmtpRecipientAccepted } from './smtp-result';
 
 export type SmtpEmailAttachment = {
   filename: string;
@@ -52,5 +53,6 @@ export async function sendSmtpEmail({
     html,
     attachments,
   });
+  assertSmtpRecipientAccepted(result);
   return result.messageId ?? null;
 }

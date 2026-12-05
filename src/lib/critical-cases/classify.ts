@@ -15,7 +15,8 @@ export function buildClassifierPrompt(sedeNames: string[]): string {
     'You classify the severity of a customer service case for a business. Return only a JSON object: {"level":"n1|n2|n3","sede":string|null,"reason":string}.',
     'n1: questions, information requests, reservations, invoices, compliments, or neutral conversation.',
     'n2: a complaint or dissatisfaction about service, food or product quality, waiting time, charges, cleanliness or ambience that the business must resolve.',
-    'n3: a serious incident: health or safety risk, food poisoning, vomiting, diarrhea, stomach illness, several people becoming ill, injury, foreign object in food, allergic reaction, mistreatment or discrimination, a relevant wrongful charge or suspected fraud, or a threat of legal action, authorities or public/media exposure.',
+    'n3: a serious incident: health or safety risk, food poisoning, vomiting, diarrhea, stomach illness, several people becoming ill, injury, foreign object in food, allergic reaction, mistreatment or discrimination, explicit suspected fraud, or a threat of legal action, authorities or public/media exposure.',
+    'A disputed, incorrect or unauthorized charge is n2 unless the customer explicitly alleges fraud or another n3 risk. Never infer fraud from "cobro indebido", an incorrect ticket or an unrecognized item alone.',
     'Symptoms reported after eating, any mention that a group or whole family became ill, or a suspected foodborne illness are always n3 even if the customer does not explicitly use the word poisoning.',
     'Classify the CURRENT customer topic. Prior issues may be historical; use recent turns to decide whether the customer is still complaining about that issue or has clearly moved to information, a reservation, invoicing, or another new request. A new unrelated request is n1 unless that new request itself contains n2/n3 evidence. If the latest customer message explicitly closes the old issue or says they want something new, do not keep the old severity. If unsure whether the current message is still the same incident, prefer the higher level for that turn only.',
     `sede: infer the branch from exact names, partial commercial names, and clear aliases mentioned anywhere in the transcript. Return exactly one name from this list: ${JSON.stringify(sedeNames)}. For example, a mention of "Lobos" can identify "Cueva de Lobos". Use null only when no listed branch can be identified.`,
@@ -64,13 +65,20 @@ function heuristicCaseLevel(transcript: string): CaseLevel | null {
   const serious = [
     /\b(enferm[aeo]\w*|malestar|estomago|vomit\w*|diarrea|intoxic\w*|alerg\w*|lesion\w*|herid\w*|objeto extrano|cuerpo extrano)\b/,
     /\b(toda (mi|la) familia|varias personas|todos nos enfermamos|nos enfermamos)\b/,
-    /\b(fraude\w*|demanda\w*|denuncia\w*|abogad\w*|profeco|cofepris|autoridades|redes|medios|periodico)\b/,
+    /\b(fraud\w*|demanda\w*|denuncia\w*|abogad\w*|profeco|cofepris|autoridades|redes|medios|periodico)\b/,
   ]
   if (serious.some((pattern) => pattern.test(normalized))) return 'n3'
   if (/\b(queja|reclamo|molest\w*|mala calidad|cobro|propina|suciedad|espera|mal servicio)\b/.test(normalized)) {
     return 'n2'
   }
   return null
+}
+
+function isRoutineBillingComplaint(transcript: string): boolean {
+  const normalized = normalizeName(transcript)
+  const billing = /\b(cobro|cargo|ticket|cuenta|factura|propina|alitas|cerveza)\b/.test(normalized)
+  const explicitSerious = /\b(fraud\w*|demanda\w*|denuncia\w*|abogad\w*|profeco|cofepris|autoridades|redes|medios|enferm\w*|lesion\w*|herid\w*|vomit\w*|diarrea|intoxic\w*|alerg\w*)\b/.test(normalized)
+  return billing && !explicitSerious
 }
 
 function currentCustomerTurn(transcript: string): string {
@@ -98,7 +106,11 @@ export function parseClassification(
   }
   const parsed = Classification.parse(raw)
   const sede = resolveSedeName(parsed.sede, sedeNames, transcript)
-  const heuristic = heuristicCaseLevel(currentCustomerTurn(transcript))
+  const currentTurn = currentCustomerTurn(transcript)
+  const heuristic = heuristicCaseLevel(currentTurn)
+  if (parsed.level === 'n3' && isRoutineBillingComplaint(currentTurn)) {
+    return { level: 'n2', sede, reason: (parsed.reason ?? '').replace(/\s+/g, ' ').slice(0, 500) }
+  }
   const level = heuristic && caseLevelRank(heuristic) > caseLevelRank(parsed.level)
     ? heuristic
     : parsed.level

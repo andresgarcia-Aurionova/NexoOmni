@@ -4,7 +4,7 @@ description: "Clasifica automáticamente los casos graves y avisa al instante al
 section: "supervision-y-reportes"
 role: ["supervisor", "admin", "owner"]
 plan: ["premium"]
-updated: "2026-11-20"
+updated: "2026-12-05"
 ---
 
 ## ¿Qué es?
@@ -13,7 +13,7 @@ NexoOmni revisa cada conversación entrante y le asigna un nivel de caso:
 
 - **N1**: consulta o queja leve que el equipo puede atender en el flujo normal.
 - **N2**: queja seria que necesita atención prioritaria, por ejemplo un pedido equivocado, una demora importante o un cliente muy molesto.
-- **N3**: caso grave o urgente, por ejemplo un problema de salud, de seguridad, un riesgo legal o una amenaza de exhibición pública.
+- **N3**: caso grave o urgente, por ejemplo un problema de salud, de seguridad, una sospecha explícita de fraude, un riesgo legal o una amenaza de exhibición pública.
 
 Todo caso **N2 o N3 se marca como crítico** y dispara una alerta inmediata, las 24 horas del día y todos los días de la semana. Los casos N1 nunca generan alerta.
 
@@ -21,6 +21,8 @@ Para incidentes de salud, la clasificación usa una regla adicional: síntomas,
 posible intoxicación o que se haya enfermado un grupo/familia después de comer
 se elevan a N3 aunque el modelo proponga un nivel menor. También se reconocen
 nombres parciales de sedes, por ejemplo “Lobos” como **Cueva de Lobos**.
+Un ticket incorrecto, una propina o un cargo disputado sin una alegación
+explícita de fraude se clasifica como N2.
 
 ## ¿Para quién es?
 
@@ -65,7 +67,14 @@ En la parte superior de la conversación, un supervisor puede cambiar el nivel a
 ## Preguntas frecuentes
 
 **¿La IA puede bajar el nivel de un caso?**
-No. La IA solo puede subir el nivel. Para bajarlo, un supervisor debe corregirlo manualmente.
+Puede recalcular sus propios N2 a N1 cuando el cliente inicia un tema nuevo,
+pero nunca modifica una decisión humana ni baja un N3. Para corregir un N3,
+un supervisor debe cambiarlo manualmente.
+
+**¿Cómo se marca un correo de alerta como enviado?**
+Solo después de que el servidor SMTP confirme que aceptó al destinatario.
+Si el mensaje no aparece, revisa bandeja de spam o correo no deseado y consulta
+con el administrador del servidor de correo cualquier rebote posterior.
 
 **¿Consume créditos de IA?**
 Sí. Clasificar cada mensaje entrante consume una pequeña cantidad de créditos de IA.
