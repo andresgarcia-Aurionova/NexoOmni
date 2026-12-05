@@ -4,7 +4,7 @@ description: "Configura al agente de IA para atender con contexto, voz e imágen
 section: "agentes-ia"
 role: ["admin", "owner"]
 plan: ["crecimiento", "premium"]
-updated: "2026-12-01"
+updated: "2026-12-05"
 ---
 
 ## ¿Qué es?
@@ -38,9 +38,12 @@ actives).
 5. Define cuándo debe transferir a un humano (por ejemplo, si el
    cliente pide hablar con una persona, o si la IA detecta que no sabe
    la respuesta).
-6. Prueba las respuestas en **Agentes IA → Playground** antes de
+6. Define el máximo de respuestas automáticas por conversación. Puedes
+   configurarlo entre 1 y 50; al llegar al límite el agente espera a que
+   una persona use **Reanudar IA** para iniciar un nuevo tramo.
+7. Prueba las respuestas en **Agentes IA → Playground** antes de
    activarlo con clientes reales.
-7. Si quieres que interprete medios, activa en la misma configuración
+8. Si quieres que interprete medios, activa en la misma configuración
    el análisis de imágenes y notas de voz y confirma que la cuenta tenga
    saldo o una clave válida para esas capacidades. El archivo original no
    se añade al contexto: NexoOmni guarda únicamente una transcripción o una

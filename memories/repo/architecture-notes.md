@@ -64,3 +64,10 @@ with the real PBX `call_id`, and fail closed if multiple channels match.
 `transfer_method` remains `sip` by default for existing tenants. Yeastar API
 mode is opt-in and should only be enabled where OpenAPI credentials, event 30011
 and the extension dial permission are already configured.
+
+## 2026-12-05: AI reply conversation limit
+
+The AI automatic-reply ceiling spans `ai_configs`' database check, the
+`/api/ai/config` validator and the settings UI. Do not raise only one layer:
+the current supported range is 1-50, with migration 215 replacing the original
+1-20 constraint without editing migration 029.

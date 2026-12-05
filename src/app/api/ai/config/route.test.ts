@@ -98,4 +98,14 @@ describe('AI reply connected-line configuration', () => {
     expect(state.update).toBeNull()
     expect(state.existingColumns).toContain('auto_reply_connector_id')
   })
+
+  it('allows up to 50 automatic replies per conversation', async () => {
+    expect((await save({ auto_reply_max_per_conversation: 50 })).status).toBe(200)
+    expect(state.update).toMatchObject({ auto_reply_max_per_conversation: 50 })
+  })
+
+  it('clamps automatic replies above the new maximum to 50', async () => {
+    expect((await save({ auto_reply_max_per_conversation: 51 })).status).toBe(200)
+    expect(state.update).toMatchObject({ auto_reply_max_per_conversation: 50 })
+  })
 })
